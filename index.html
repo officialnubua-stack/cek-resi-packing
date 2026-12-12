@@ -207,11 +207,14 @@ $('filePdf').addEventListener('change', async e => {
       pages.push(c.items.map(i => ({ x: i.transform[4], y: i.transform[5], s: i.str })));
     }
     const r = bacaLaporan(pages);
+    // Resi yang muncul dua kali di satu PDF dihitung satu. Status baris terakhir dipakai (paling baru).
+    { const unik = new Map(); for (const x of r.rows) { const k = bersihkan(x.resi); unik.set(k, unik.has(k) ? { ...unik.get(k), status: x.status, batal: x.batal } : x); }
+      r.kembar = r.rows.length - unik.size; r.rows = [...unik.values()]; }
     if (!r.rows.length) { $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">Tidak ada resi yang terbaca. Pastikan ini PDF "Laporan Data Scan Harian" dari Shipping Control.</div>'; return; }
     // Laporan Shipping bertambah sepanjang hari. PDF tanggal yang sama digabung: centang lama tetap, resi baru masuk.
     if (D && D.tanggal && D.tanggal === r.tanggal) { gabung(f.name, r); return; }
     if (D && D.rows.some(x => x.tanda) && !await tanya('PDF ini untuk ' + (r.tanggal || 'tanggal lain') + ', sedangkan data yang berjalan ' + (D.tanggal || '-') + '. Data lama dan centangnya diganti. Lanjut?')) { tampil(); return; }
-    D = { file: f.name, tanggal: r.tanggal, total: r.total, rows: r.rows.map(x => ({ ...x, tanda: null })), luar: [], riwayat: [] };
+    D = { file: f.name, tanggal: r.tanggal, total: r.total, kembar: r.kembar || 0, rows: r.rows.map(x => ({ ...x, tanda: null })), luar: [], riwayat: [] };
     simpan(); filter = 'belum'; $('hasil').hidden = true; $('pesan').className = ''; tampil();
   } catch (err) {
     $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">PDF gagal dibaca: ' + esc(err.message) + '</div>';
@@ -235,7 +238,7 @@ function gabung(nama, r){
     }
   }
   for (const o of lama.values()) rows.push({ ...o, hilang: true });   // tidak ada lagi di PDF baru: tetap disimpan
-  D.rows = rows; D.file = nama; D.total = r.total; D.riwayat = [];
+  D.rows = rows; D.file = nama; D.total = r.total; D.kembar = r.kembar || 0; D.riwayat = [];
   simpan(); $('hasil').hidden = true; tampil();
   const p = $('pesan');
   p.className = hasil.jadiBatal.length ? 'bad' : 'ok';
@@ -624,9 +627,10 @@ function tampil(baru = []){
   $('namaFile').textContent = D.file;
   $('nHarus').textContent = aktif.length; $('nSudah').textContent = sudah; $('nBelum').textContent = aktif.length - sudah; $('nBatal').textContent = D.rows.length - aktif.length;
   const diPdf = D.rows.filter(r => !r.hilang).length;
-  $('cekJumlah').innerHTML = (D.total != null && D.total !== diPdf)
+  const kembar = D.kembar ? ' (' + D.kembar + ' resi kembar di PDF dihitung satu)' : '';
+  $('cekJumlah').innerHTML = (D.total != null && D.total !== diPdf + (D.kembar || 0))
     ? '<div class="peringatan">Laporan menyebut ' + D.total + ' paket, yang terbaca ' + diPdf + '. Cocokkan manual sebelum mulai.</div>'
-    : '<p class="d" style="margin:8px 0 0">Terbaca ' + diPdf + ' resi' + (D.total != null ? ', cocok dengan jumlah di laporan.' : '.') + '</p>';
+    : '<p class="d" style="margin:8px 0 0">Terbaca ' + diPdf + ' resi' + (D.total != null ? ', cocok dengan jumlah di laporan' : '') + kembar + '.</p>';
   $('perEksp').innerHTML = tabelEksp(false);
   $('btnJpg').textContent = 'Simpan laporan JPG: ' + (pilih.t ? pilih.t + (pilih.e ? ' · ' + pilih.e : ' (semua ekspedisi)') : 'semua toko');
   if (filter === 'riwayat') { tampilRiwayat(baru); return; }
