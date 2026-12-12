@@ -481,8 +481,12 @@ $('btnSelesai').addEventListener('click', async () => {
     html += '</ul><div class="baris" style="margin-top:10px"><button id="btnSalin">Salin daftar</button><button id="btnLanjut" class="utama">Lanjut scan</button></div>';
   }
   if (D.luar.length) html += '<p class="peringatan">' + D.luar.length + ' paket discan tapi tidak ada di laporan: ' + D.luar.map(esc).join(', ') + '</p>';
+  html += '<h2 style="margin-top:16px">Simpan laporan (JPG)</h2><div class="baris"><button class="kuning jpg" data-e="" style="flex:1 1 100%">Laporan semua ekspedisi</button>' +
+    daftarEksp().map(e => '<button class="jpg" data-e="' + esc(e) + '" style="flex:1">' + esc(e) + '</button>').join('') + '</div>' +
+    '<p class="d" style="margin:6px 0 0;font-size:13px;color:var(--mut)">Tombol per ekspedisi berisi semua resi ekspedisi itu dengan statusnya, untuk bukti serah ke kurir.</p><div id="jpgJadi"></div>';
   h.innerHTML = html;
   h.scrollIntoView({ behavior: 'smooth' });
+  h.querySelectorAll('button.jpg').forEach(b => b.addEventListener('click', () => simpanJpg(b.dataset.e)));
   $('btnSalin')?.addEventListener('click', async () => {
     const teks = 'Resi belum ditandai ' + (D.tanggal || '') + ' (' + belum.length + '):\n' + daftarEksp().map(e => {
       const b = belum.filter(r => eks(r) === e);
@@ -502,6 +506,60 @@ $('btnBaru').addEventListener('click', async () => {
 document.querySelectorAll('.tab button').forEach(b => b.addEventListener('click', () => {
   filter = b.dataset.f; document.querySelectorAll('.tab button').forEach(x => x.setAttribute('aria-pressed', x === b)); tampil();
 }));
+
+// ---------- laporan JPG ----------
+// Digambar langsung di kanvas: ringkasan per ekspedisi + daftar resi. e kosong = semua ekspedisi (daftar yang belum saja).
+function gambarLaporan(e){
+  const W = 1080, P = 48, LH = 40, z = n => String(n).padStart(2, '0'), d = new Date();
+  const eksList = e ? [e] : daftarEksp();
+  const ring = eksList.map(x => { const semua = D.rows.filter(r => eks(r) === x), a = semua.filter(r => !r.batal), s = a.filter(r => r.tanda).length;
+    return { x, harus: a.length, sudah: s, belum: a.length - s, batal: semua.length - a.length }; });
+  const tot = ring.reduce((t, r) => ({ harus: t.harus + r.harus, sudah: t.sudah + r.sudah, belum: t.belum + r.belum, batal: t.batal + r.batal }), { harus: 0, sudah: 0, belum: 0, batal: 0 });
+  const daftar = e ? D.rows.filter(r => eks(r) === e) : D.rows.filter(r => !r.tanda && !r.batal);
+  const H = P + 190 + LH * (ring.length + (e ? 1 : 2)) + 90 + LH * Math.max(1, daftar.length) + 110;
+  const kv = document.createElement('canvas'); kv.width = W; kv.height = H; const c = kv.getContext('2d');
+  const teks = (t, x, y, f, warna = '#101418', rata = 'left') => { c.font = f; c.fillStyle = warna; c.textAlign = rata; c.fillText(t, x, y); };
+  const potong = (t, maks, f) => { c.font = f; if (c.measureText(t).width <= maks) return t; while (t.length && c.measureText(t + '…').width > maks) t = t.slice(0, -1); return t + '…'; };
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#101418'; c.fillRect(0, 0, W, 150);
+  teks('NUBUA · Laporan Cek Packing' + (e ? ' · ' + e : ''), P, 64, '800 40px system-ui,sans-serif', '#fff');
+  teks((D.tanggal || '') + '  ·  dibuat ' + d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()), P, 112, '400 26px system-ui,sans-serif', '#c9ced6');
+  let y = 150 + P + 10;
+  const kol = [P, 470, 640, 810, W - P];
+  teks('Ekspedisi', kol[0], y, '600 24px system-ui,sans-serif', '#5b6470'); teks('Harus', kol[1], y, '600 24px system-ui,sans-serif', '#5b6470', 'right');
+  teks('Sudah', kol[2], y, '600 24px system-ui,sans-serif', '#5b6470', 'right'); teks('Belum', kol[3], y, '600 24px system-ui,sans-serif', '#5b6470', 'right'); teks('Batal', kol[4], y, '600 24px system-ui,sans-serif', '#5b6470', 'right');
+  const barisRing = (r, tebal) => { y += LH; c.fillStyle = '#dde1e6'; c.fillRect(P, y - 30, W - 2 * P, 1); const f = (tebal ? '800' : '600') + ' 28px system-ui,sans-serif';
+    teks(r.x, kol[0], y, f); teks(String(r.harus), kol[1], y, f, '#101418', 'right'); teks(String(r.sudah), kol[2], y, f, '#0f8a4b', 'right');
+    teks(r.belum ? String(r.belum) : '✓', kol[3], y, f, r.belum ? '#c62828' : '#0f8a4b', 'right'); teks(String(r.batal), kol[4], y, f, '#5b6470', 'right'); };
+  ring.forEach(r => barisRing(r, false));
+  if (!e) barisRing({ x: 'TOTAL', ...tot }, true);
+  y += 70;
+  const judul = e ? 'Daftar resi ' + e + ' (' + daftar.length + ')' : (daftar.length ? 'Resi belum discan (' + daftar.length + ')' : 'Semua resi sudah discan');
+  c.fillStyle = e ? '#f4f5f7' : (daftar.length ? '#fde7e7' : '#e3f6ec'); c.fillRect(P - 12, y - 38, W - 2 * P + 24, 54);
+  teks(judul, P, y, '800 30px system-ui,sans-serif', e ? '#101418' : (daftar.length ? '#c62828' : '#0f8a4b'));
+  y += 14;
+  for (const r of daftar) {
+    y += LH; const st = r.batal ? 'BATAL' : r.tanda ? '✓ ' + r.tanda : 'BELUM';
+    teks(r.toko + ' ' + r.no, P, y, '600 24px system-ui,sans-serif', '#5b6470');
+    teks(r.resi, P + 190, y, '700 26px ui-monospace,Consolas,monospace');
+    teks(potong(e ? r.isi : eks(r) + ' · ' + r.isi, W - P - 160 - (P + 520), '400 22px system-ui,sans-serif'), P + 520, y, '400 22px system-ui,sans-serif', '#5b6470');
+    teks(st, W - P, y, '800 24px system-ui,sans-serif', r.batal ? '#5b6470' : r.tanda ? '#0f8a4b' : '#c62828', 'right');
+  }
+  teks('Dibuat dari ' + (D.file || 'laporan') + ' dengan aplikasi Cek Resi Packing', P, H - 40, '400 20px system-ui,sans-serif', '#5b6470');
+  return kv;
+}
+function simpanJpg(e){
+  const kv = gambarLaporan(e), d = new Date(), z = n => String(n).padStart(2, '0');
+  const nama = 'laporan-packing-' + (e ? e.replace(/[^A-Za-z0-9]/g, '') + '-' : '') + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.jpg';
+  kv.toBlob(blob => {
+    const url = URL.createObjectURL(blob), box = $('jpgJadi');
+    box.innerHTML = '<div style="margin-top:10px;background:var(--okbg);border-radius:10px;padding:10px"><b>' + esc(nama) + '</b><img src="' + url + '" alt="Laporan" style="width:100%;border-radius:8px;margin-top:8px;border:1px solid var(--line)"><div class="baris" style="margin-top:8px"><a class="btn utama" id="jSimpan">Simpan ke HP</a><button id="jBagi">Bagikan</button></div></div>';
+    const a = $('jSimpan'); a.href = url; a.download = nama; try { a.click() } catch {}
+    const file = new File([blob], nama, { type: 'image/jpeg' });
+    if (!(navigator.canShare && navigator.canShare({ files: [file] }))) $('jBagi').hidden = true;
+    $('jBagi').onclick = () => navigator.share({ files: [file], title: nama }).catch(() => {});
+  }, 'image/jpeg', .92);
+}
 
 // ---------- per ekspedisi ----------
 const URUT_EKSP = ['SPX', 'J&T', 'JNE', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'GoSend/Grab', 'Pos', 'Lion', 'Lainnya'];
