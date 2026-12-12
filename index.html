@@ -37,6 +37,14 @@ input[type=text]{font:inherit;font-size:18px;padding:12px;border:2px solid var(-
 #pesan.bad{display:block;background:var(--badbg);color:var(--bad)}
 #pesan small{display:block;font-weight:400;font-size:15px;color:var(--ink)}
 #kamera{width:100%;max-width:520px;margin:10px auto 0;border-radius:10px;overflow:hidden;display:none}
+#bingkai{position:relative;max-width:520px;margin:0 auto}
+.kilat{position:absolute;inset:0;border-radius:10px;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;padding:12px;pointer-events:none;z-index:3}
+.kilat b{font-size:96px;line-height:1}
+.kilat span{font-size:22px;font-weight:800}
+.kilat small{font-size:15px}
+.kilat.ok{display:flex;background:rgba(15,138,75,.82)}
+.kilat.warn{display:flex;background:rgba(154,106,0,.85)}
+.kilat.bad{display:flex;background:rgba(198,40,40,.88)}
 .peringatan{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px;margin-top:10px;font-weight:600}
 ul{list-style:none;margin:0;padding:0}
 li{display:grid;grid-template-columns:2.6em minmax(0,1fr) 2em;gap:8px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line)}
@@ -94,7 +102,7 @@ dialog::backdrop{background:#0008}
     <button id="btnRekam" class="merah" style="flex:1">● Rekam video</button>
   </div>
   <div id="statusRekam" class="rekam" hidden></div>
-  <div id="kamera"></div>
+  <div id="bingkai"><div id="kamera"></div><div id="kilat" class="kilat" aria-hidden="true"></div></div>
   <div id="videoJadi" hidden></div>
   <form id="formManual" class="baris" style="margin-top:10px">
     <input type="text" id="inpManual" placeholder="Barcode rusak? Ketik resi di sini" autocomplete="off" autocapitalize="characters" enterkeyhint="done">
@@ -146,12 +154,27 @@ function tanya(teks){ return new Promise(ok => { $('dlgTeks').textContent = teks
   $('dlgYa').onclick = () => { d.close(); ok(true) }; $('dlgTidak').onclick = () => { d.close(); ok(false) }; }) }
 
 // ---------- bunyi & getar ----------
+// HP baru mengizinkan suara sesudah layar disentuh, jadi suara "dibuka" pada sentuhan pertama.
 let ac;
+function bukaSuara(){
+  try { ac ||= new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume();
+    const o = ac.createOscillator(), g = ac.createGain(); g.gain.value = 0; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + .01); } catch {}
+}
+document.addEventListener('pointerdown', bukaSuara, { capture: true });
+document.addEventListener('touchend', bukaSuara, { capture: true });
+let kilatId;
 function bunyi(jenis){
-  try { ac ||= new AudioContext(); const o = ac.createOscillator(), g = ac.createGain();
-    o.frequency.value = jenis === 'ok' ? 1200 : jenis === 'warn' ? 600 : 220; o.type = jenis === 'bad' ? 'square' : 'sine';
-    g.gain.value = .25; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + (jenis === 'ok' ? .12 : .45)); } catch {}
-  try { navigator.vibrate?.(jenis === 'ok' ? 80 : [200, 100, 200]) } catch {}
+  try { bukaSuara();
+    const nada = jenis === 'ok' ? [[1400, 0, .15]] : jenis === 'warn' ? [[700, 0, .2], [700, .3, .2]] : [[260, 0, .3], [200, .4, .5]];
+    for (const [hz, mulai, lama] of nada) { const o = ac.createOscillator(), g = ac.createGain();
+      o.type = jenis === 'ok' ? 'sine' : 'square'; o.frequency.value = hz; g.gain.value = .5;
+      o.connect(g); g.connect(ac.destination); o.start(ac.currentTime + mulai); o.stop(ac.currentTime + mulai + lama); } } catch {}
+  try { navigator.vibrate?.(jenis === 'ok' ? 200 : jenis === 'warn' ? [150, 100, 150] : [400, 150, 400]) } catch {}
+  // Tanda besar di atas gambar kamera, karena mata petugas ke kamera, bukan ke daftar.
+  const k = $('kilat'), p = $('pesan');
+  k.className = 'kilat ' + jenis;
+  k.innerHTML = '<b>' + (jenis === 'ok' ? '✓' : jenis === 'warn' ? '!' : '✕') + '</b><span>' + esc(p.firstChild?.textContent || '') + '</span><small>' + esc(p.querySelector('small')?.textContent || '') + '</small>';
+  clearTimeout(kilatId); kilatId = setTimeout(() => { k.className = 'kilat' }, jenis === 'ok' ? 1200 : 2500);
 }
 
 // ---------- unggah PDF ----------
