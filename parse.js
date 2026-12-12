@@ -56,3 +56,22 @@ export function bacaLaporan(pages) {
 export function bersihkan(kode) {
   return String(kode || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
+
+// Nama ekspedisi seragam dari kolom kurir (cadangan: awalan resi).
+const EKSP = [
+  ['SPX', /\bSPX|SHOPEE ?XPRESS/i, /^SPXID/],
+  ['J&T', /J ?& ?T|\bJNT\b|J&T CARGO/i, /^(JP|JX|JD|JO|JT)\d/],
+  ['JNE', /\bJNE\b/i, /^(CM|TJ|JY|CG)\d/],
+  ['SiCepat', /SICEPAT/i, /^00\d{10}$/],
+  ['AnterAja', /ANTER ?AJA/i, /^(10|11)\d{12}$/],
+  ['Ninja', /NINJA/i, /^NLIDA/],
+  ['ID Express', /ID ?EXPRESS|IDEXPRESS/i, /^IDE/],
+  ['GoSend/Grab', /GOSEND|GRAB|INSTANT|SAME ?DAY/i, null],
+  ['Pos', /\bPOS\b/i, null],
+  ['Lion', /LION/i, null],
+];
+export function ekspedisi(kurir, resi) {
+  for (const [n, k] of EKSP) if (k.test(kurir || '')) return n;
+  for (const [n, , r] of EKSP) if (r && r.test(String(resi || '').toUpperCase())) return n;
+  return 'Lainnya';
+}

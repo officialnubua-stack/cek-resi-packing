@@ -31,6 +31,12 @@ input[type=text]{font:inherit;font-size:18px;padding:12px;border:2px solid var(-
 .angka b{display:block;font-size:26px;line-height:1.1}
 .angka span{font-size:13px;color:var(--mut)}
 .angka .belum b{color:var(--bad)}.angka .sudah b{color:var(--ok)}
+table.eksp{width:100%;border-collapse:collapse;font-size:15px}
+table.eksp th{text-align:left;font-size:13px;color:var(--mut);font-weight:600;padding:4px 6px}
+table.eksp td{padding:9px 6px;border-top:1px solid var(--line)}
+table.eksp tr[data-e]{cursor:pointer}
+table.eksp tr.pilih td{background:var(--warnbg)}
+.merahT{color:var(--bad);font-weight:700}.hijauT{color:var(--ok);font-weight:700}
 #pesan{border-radius:10px;padding:14px;font-size:18px;font-weight:700;display:none;margin-top:10px}
 #pesan.ok{display:block;background:var(--okbg);color:var(--ok)}
 #pesan.warn{display:block;background:var(--warnbg);color:var(--warn)}
@@ -86,6 +92,7 @@ dialog::backdrop{background:#0008}
     <input type="file" id="filePdf" accept="application/pdf,.pdf" hidden>
     <span id="namaFile" class="d"></span>
   </div>
+  <p class="d" style="margin:8px 0 0;font-size:14px;color:var(--mut)">Laporan dari Shipping bertambah terus? Unggah saja PDF terbaru kapan pun. Resi baru ditambahkan, centang yang sudah ada tetap.</p>
   <div id="cekJumlah"></div>
 </section>
 
@@ -97,6 +104,7 @@ dialog::backdrop{background:#0008}
     <div class="belum"><b id="nBelum">0</b><span>belum</span></div>
     <div><b id="nBatal">0</b><span>batal</span></div>
   </div>
+  <div id="perEksp" style="margin-top:10px"></div>
   <div class="baris" style="margin-top:10px">
     <button id="btnKamera" class="utama" style="flex:1">Buka kamera</button>
     <button id="btnRekam" class="merah" style="flex:1">● Rekam video</button>
@@ -142,7 +150,7 @@ dialog::backdrop{background:#0008}
 <script src="lib/zxing.min.js"></script>
 <script type="module">
 import * as pdfjs from './lib/pdf.min.mjs';
-import { bacaLaporan, bersihkan } from './parse.js';
+import { bacaLaporan, bersihkan, ekspedisi } from './parse.js';
 pdfjs.GlobalWorkerOptions.workerSrc = './lib/pdf.worker.min.mjs';
 
 const KUNCI = 'cekResiPacking.v1';
@@ -186,7 +194,6 @@ function bunyi(jenis){
 $('filePdf').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
-  if (D && D.rows.some(r => r.tanda) && !await tanya('Data scan yang sedang berjalan akan diganti dengan PDF baru. Lanjut?')) return;
   $('namaFile').textContent = 'Membaca ' + f.name + ' …';
   try {
     const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
@@ -197,12 +204,43 @@ $('filePdf').addEventListener('change', async e => {
     }
     const r = bacaLaporan(pages);
     if (!r.rows.length) { $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">Tidak ada resi yang terbaca. Pastikan ini PDF "Laporan Data Scan Harian" dari Shipping Control.</div>'; return; }
+    // Laporan Shipping bertambah sepanjang hari. PDF tanggal yang sama digabung: centang lama tetap, resi baru masuk.
+    if (D && D.tanggal && D.tanggal === r.tanggal) { gabung(f.name, r); return; }
+    if (D && D.rows.some(x => x.tanda) && !await tanya('PDF ini untuk ' + (r.tanggal || 'tanggal lain') + ', sedangkan data yang berjalan ' + (D.tanggal || '-') + '. Data lama dan centangnya diganti. Lanjut?')) { tampil(); return; }
     D = { file: f.name, tanggal: r.tanggal, total: r.total, rows: r.rows.map(x => ({ ...x, tanda: null })), luar: [], riwayat: [] };
-    simpan(); filter = 'belum'; $('hasil').hidden = true; tampil();
+    simpan(); filter = 'belum'; $('hasil').hidden = true; $('pesan').className = ''; tampil();
   } catch (err) {
     $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">PDF gagal dibaca: ' + esc(err.message) + '</div>';
   }
 });
+
+const kunci = r => bersihkan(r.resi);
+function gabung(nama, r){
+  const lama = new Map(D.rows.map(x => [kunci(x), x]));
+  const t = jam(), rows = [], hasil = { baru: 0, cocokLuar: [], jadiBatal: [] };
+  for (const x of r.rows) {
+    const k = kunci(x), o = lama.get(k);
+    if (o) {
+      if (x.batal && !o.batal && o.tanda) hasil.jadiBatal.push(x);
+      rows.push({ ...x, tanda: o.tanda }); lama.delete(k);
+    } else {
+      // Paket yang tadi discan saat belum ada di laporan: sekarang cocok, langsung dicentang.
+      const diLuar = D.luar.find(c => c === k || c === bersihkan(x.pesanan));
+      if (diLuar && !x.batal) { D.luar = D.luar.filter(c => c !== diLuar); hasil.cocokLuar.push(x); rows.push({ ...x, tanda: t }); }
+      else { hasil.baru++; rows.push({ ...x, tanda: null }); }
+    }
+  }
+  for (const o of lama.values()) rows.push({ ...o, hilang: true });   // tidak ada lagi di PDF baru: tetap disimpan
+  D.rows = rows; D.file = nama; D.total = r.total; D.riwayat = [];
+  simpan(); $('hasil').hidden = true; tampil();
+  const p = $('pesan');
+  p.className = hasil.jadiBatal.length ? 'bad' : 'ok';
+  p.innerHTML = 'Laporan diperbarui: ' + hasil.baru + ' resi baru masuk, centang lama tetap.' +
+    (hasil.cocokLuar.length ? '<small>' + hasil.cocokLuar.length + ' paket yang tadi "tidak ada di daftar" sekarang cocok dan sudah dicentang.</small>' : '') +
+    (hasil.jadiBatal.length ? '<small><b>' + hasil.jadiBatal.length + ' paket sudah dipacking tapi sekarang BATAL, keluarkan:</b> ' + hasil.jadiBatal.map(x => esc(x.toko + ' ' + x.no + ' ' + x.resi)).join(', ') + '</small>' : '') +
+    (lama.size ? '<small>' + lama.size + ' resi lama tidak ada lagi di PDF baru (tetap disimpan).</small>' : '');
+  if (hasil.jadiBatal.length) bunyi('bad');
+}
 
 // ---------- tandai ----------
 function tandai(kodeMentah){
@@ -232,7 +270,7 @@ function tandai(kodeMentah){
   const t = jam();
   for (const i of baru) D.rows[i].tanda = t;
   D.riwayat.push(baru);
-  p.className = 'ok'; p.innerHTML = '✓ ' + esc(r0.toko) + ' No ' + r0.no + ' · ' + esc(r0.resi) + '<small>' + esc(r0.isi) + ' · ' + esc(r0.kurir) + '</small>';
+  p.className = 'ok'; p.innerHTML = '✓ ' + esc(eks(r0)) + ' · ' + esc(r0.toko) + ' No ' + r0.no + ' · ' + esc(r0.resi) + '<small>' + esc(r0.isi) + ' · ' + esc(r0.kurir) + '</small>';
   bunyi('ok'); simpan(); tampil(baru);
 }
 
@@ -431,18 +469,25 @@ $('btnSelesai').addEventListener('click', async () => {
   await tutupKamera();
   const belum = D.rows.filter(r => !r.tanda && !r.batal);
   const h = $('hasil'); h.hidden = false;
-  let html = '<h2>Hasil cek ' + esc(D.tanggal || '') + '</h2>';
+  let html = '<h2>Hasil cek ' + esc(D.tanggal || '') + '</h2>' + tabelEksp(true);
   if (!belum.length) html += '<div class="besar" style="color:var(--ok)">✓ Semua ' + D.rows.filter(r => !r.batal).length + ' resi sudah ditandai.</div>';
   else {
-    html += '<div class="besar" style="color:var(--bad)">' + belum.length + ' resi belum ditandai. Cari paketnya:</div><ul>' +
-      belum.map(r => '<li><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.toko) + ' · ' + esc(r.isi) + ' · ' + esc(r.kurir) + ' · pesanan ' + esc(r.pesanan) + ' · hal ' + r.hal + '</span></span><span class="c">☐</span></li>').join('') + '</ul>' +
-      '<div class="baris" style="margin-top:10px"><button id="btnSalin">Salin daftar</button><button id="btnLanjut" class="utama">Lanjut scan</button></div>';
+    html += '<div class="besar" style="color:var(--bad)">' + belum.length + ' resi belum ditandai. Cari paketnya:</div><ul>';
+    for (const e of daftarEksp()) {
+      const b = belum.filter(r => eks(r) === e); if (!b.length) continue;
+      html += '<li class="toko" style="display:block">' + esc(e) + ' · ' + b.length + ' belum</li>' +
+        b.map(r => '<li><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.toko) + ' · ' + esc(r.isi) + ' · ' + esc(r.kurir) + ' · pesanan ' + esc(r.pesanan) + ' · hal ' + r.hal + '</span></span><span class="c">☐</span></li>').join('');
+    }
+    html += '</ul><div class="baris" style="margin-top:10px"><button id="btnSalin">Salin daftar</button><button id="btnLanjut" class="utama">Lanjut scan</button></div>';
   }
   if (D.luar.length) html += '<p class="peringatan">' + D.luar.length + ' paket discan tapi tidak ada di laporan: ' + D.luar.map(esc).join(', ') + '</p>';
   h.innerHTML = html;
   h.scrollIntoView({ behavior: 'smooth' });
   $('btnSalin')?.addEventListener('click', async () => {
-    const teks = 'Resi belum ditandai ' + (D.tanggal || '') + ' (' + belum.length + '):\n' + belum.map(r => r.toko + ' ' + r.no + '. ' + r.resi + ' | ' + r.isi + ' | ' + r.kurir).join('\n');
+    const teks = 'Resi belum ditandai ' + (D.tanggal || '') + ' (' + belum.length + '):\n' + daftarEksp().map(e => {
+      const b = belum.filter(r => eks(r) === e);
+      return b.length ? '\n' + e + ' (' + b.length + '):\n' + b.map(r => r.toko + ' ' + r.no + '. ' + r.resi + ' | ' + r.isi).join('\n') : '';
+    }).join('');
     try { await navigator.clipboard.writeText(teks); $('btnSalin').textContent = 'Tersalin ✓' } catch { $('btnSalin').textContent = 'Gagal menyalin' }
   });
   $('btnLanjut')?.addEventListener('click', () => { h.hidden = true; $('scan').scrollIntoView({ behavior: 'smooth' }) });
@@ -458,6 +503,24 @@ document.querySelectorAll('.tab button').forEach(b => b.addEventListener('click'
   filter = b.dataset.f; document.querySelectorAll('.tab button').forEach(x => x.setAttribute('aria-pressed', x === b)); tampil();
 }));
 
+// ---------- per ekspedisi ----------
+const URUT_EKSP = ['SPX', 'J&T', 'JNE', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'GoSend/Grab', 'Pos', 'Lion', 'Lainnya'];
+const eks = r => r.eksp || (r.eksp = ekspedisi(r.kurir, r.resi));
+function daftarEksp(){ const ada = new Set(D.rows.map(eks)); return URUT_EKSP.filter(e => ada.has(e)); }
+function tabelEksp(akhir){
+  const baris = daftarEksp().map(e => {
+    const a = D.rows.filter(r => eks(r) === e && !r.batal), s = a.filter(r => r.tanda).length, b = a.length - s;
+    return '<tr' + (akhir ? '' : ' data-e="' + esc(e) + '" class="' + (filterEksp === e ? 'pilih' : '') + '"') + '><td><b>' + esc(e) + '</b></td><td>' + s + ' / ' + a.length + '</td><td class="' + (b ? 'merahT' : 'hijauT') + '">' + (b ? b + ' belum' : '✓ lengkap') + '</td></tr>';
+  }).join('');
+  return '<table class="eksp"><thead><tr><th>Ekspedisi</th><th>Sudah / harus</th><th>Sisa</th></tr></thead><tbody>' + baris + '</tbody></table>' +
+    (akhir ? '' : '<p class="d" style="margin:4px 0 0;font-size:13px;color:var(--mut)">' + (filterEksp ? 'Daftar di bawah hanya ' + esc(filterEksp) + '. Ketuk lagi untuk semua.' : 'Ketuk ekspedisi untuk menyaring daftar di bawah.') + '</p>');
+}
+let filterEksp = '';
+$('perEksp').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-e]'); if (!tr) return;
+  filterEksp = filterEksp === tr.dataset.e ? '' : tr.dataset.e; tampil();
+});
+
 // ---------- tampilan ----------
 function tampil(baru = []){
   const ada = !!D;
@@ -470,11 +533,12 @@ function tampil(baru = []){
   $('cekJumlah').innerHTML = (D.total != null && D.total !== D.rows.length)
     ? '<div class="peringatan">Laporan menyebut ' + D.total + ' paket, yang terbaca ' + D.rows.length + '. Cocokkan manual sebelum mulai.</div>'
     : '<p class="d" style="margin:8px 0 0">Terbaca ' + D.rows.length + ' resi' + (D.total != null ? ', cocok dengan jumlah di laporan.' : '.') + '</p>';
-  const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => filter === 'semua' || (filter === 'sudah' ? r.tanda : !r.tanda && !r.batal));
+  $('perEksp').innerHTML = tabelEksp(false);
+  const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => (!filterEksp || eks(r) === filterEksp) && (filter === 'semua' || (filter === 'sudah' ? r.tanda : !r.tanda && !r.batal)));
   let html = '', toko = null;
   for (const { r, i } of rows) {
     if (r.toko !== toko) { toko = r.toko; html += '<li class="toko" style="display:block">' + esc(toko || 'Toko') + '</li>'; }
-    html += '<li class="' + (r.tanda ? 'tanda ' : '') + (r.batal ? 'batal ' : '') + (baru.includes(i) ? 'baru' : '') + '"><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + (r.tanda ? ' · discan ' + esc(r.tanda) : '') + '</span></span><span class="c">' + (r.tanda ? '✓' : r.batal ? '✕' : '☐') + '</span></li>';
+    html += '<li class="' + (r.tanda ? 'tanda ' : '') + (r.batal ? 'batal ' : '') + (baru.includes(i) ? 'baru' : '') + '"><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + (r.tanda ? ' · discan ' + esc(r.tanda) : '') + (r.hilang ? ' · tidak ada di PDF terbaru' : '') + '</span></span><span class="c">' + (r.tanda ? '✓' : r.batal ? '✕' : '☐') + '</span></li>';
   }
   $('list').innerHTML = html || '<li class="kosong" style="display:block">' + (filter === 'belum' ? 'Semua resi sudah ditandai.' : 'Belum ada.') + '</li>';
 }
