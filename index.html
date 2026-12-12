@@ -139,6 +139,7 @@ dialog::backdrop{background:#0008}
     <button data-f="belum" aria-pressed="true">Belum</button>
     <button data-f="sudah" aria-pressed="false">Sudah</button>
     <button data-f="semua" aria-pressed="false">Semua</button>
+    <button data-f="riwayat" aria-pressed="false">Riwayat</button>
   </div>
   <ul id="list"></ul>
 </section>
@@ -225,11 +226,11 @@ function gabung(nama, r){
     const k = kunci(x), o = lama.get(k);
     if (o) {
       if (x.batal && !o.batal && o.tanda) hasil.jadiBatal.push(x);
-      rows.push({ ...x, tanda: o.tanda }); lama.delete(k);
+      rows.push({ ...x, tanda: o.tanda, ts: o.ts }); lama.delete(k);
     } else {
       // Paket yang tadi discan saat belum ada di laporan: sekarang cocok, langsung dicentang.
       const diLuar = D.luar.find(c => c === k || c === bersihkan(x.pesanan));
-      if (diLuar && !x.batal) { D.luar = D.luar.filter(c => c !== diLuar); hasil.cocokLuar.push(x); rows.push({ ...x, tanda: t }); }
+      if (diLuar && !x.batal) { D.luar = D.luar.filter(c => c !== diLuar); hasil.cocokLuar.push(x); rows.push({ ...x, tanda: t, ts: Date.now() }); }
       else { hasil.baru++; rows.push({ ...x, tanda: null }); }
     }
   }
@@ -271,7 +272,7 @@ function tandai(kodeMentah){
     bunyi('warn'); return;
   }
   const t = jam();
-  for (const i of baru) D.rows[i].tanda = t;
+  for (const i of baru) { D.rows[i].tanda = t; D.rows[i].ts = Date.now(); }
   D.riwayat.push(baru);
   p.className = 'ok'; p.innerHTML = '✓ ' + esc(eks(r0)) + ' · ' + esc(r0.toko) + ' No ' + r0.no + ' · ' + esc(r0.resi) + '<small>' + esc(r0.isi) + ' · ' + esc(r0.kurir) + '</small>';
   bunyi('ok'); simpan(); tampil(baru);
@@ -281,7 +282,7 @@ $('formManual').addEventListener('submit', e => { e.preventDefault(); terakhir =
 
 $('btnUndo').addEventListener('click', () => {
   if (!D?.riwayat.length) return;
-  const idx = D.riwayat.pop(); for (const i of idx) D.rows[i].tanda = null;
+  const idx = D.riwayat.pop(); for (const i of idx) { D.rows[i].tanda = null; D.rows[i].ts = null; }
   const r = D.rows[idx[0]];
   $('pesan').className = 'warn'; $('pesan').innerHTML = 'Tanda dibatalkan<small>No ' + r.no + ' · ' + esc(r.resi) + '</small>';
   simpan(); tampil();
@@ -628,6 +629,7 @@ function tampil(baru = []){
     : '<p class="d" style="margin:8px 0 0">Terbaca ' + diPdf + ' resi' + (D.total != null ? ', cocok dengan jumlah di laporan.' : '.') + '</p>';
   $('perEksp').innerHTML = tabelEksp(false);
   $('btnJpg').textContent = 'Simpan laporan JPG: ' + (pilih.t ? pilih.t + (pilih.e ? ' · ' + pilih.e : ' (semua ekspedisi)') : 'semua toko');
+  if (filter === 'riwayat') { tampilRiwayat(baru); return; }
   const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => cocok(r, pilih) && (filter === 'semua' || (filter === 'sudah' ? r.tanda : !r.tanda && !r.batal)));
   let html = '', toko = null;
   for (const { r, i } of rows) {
@@ -635,6 +637,17 @@ function tampil(baru = []){
     html += '<li class="' + (r.tanda ? 'tanda ' : '') + (r.batal ? 'batal ' : '') + (baru.includes(i) ? 'baru' : '') + '"><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + (r.tanda ? ' · discan ' + esc(r.tanda) : '') + (r.hilang ? ' · tidak ada di PDF terbaru' : '') + '</span></span><span class="c">' + (r.tanda ? '✓' : r.batal ? '✕' : '☐') + '</span></li>';
   }
   $('list').innerHTML = html || '<li class="kosong" style="display:block">' + (filter === 'belum' ? 'Semua resi sudah ditandai.' : 'Belum ada.') + '</li>';
+}
+// Riwayat: pesanan yang sudah discan, terbaru di atas, dengan toko dan ekspedisi. Ikut saringan toko/ekspedisi di tabel.
+function tampilRiwayat(baru){
+  const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => r.tanda && cocok(r, pilih))
+    .sort((a, b) => (b.r.ts || 0) - (a.r.ts || 0) || String(b.r.tanda).localeCompare(String(a.r.tanda)));
+  const per = {};
+  for (const { r } of rows) { const k = tk(r) + ' · ' + eks(r); per[k] = (per[k] || 0) + 1; }
+  let html = '<li class="toko" style="display:block">' + rows.length + ' pesanan sudah discan' + (pilih.t ? ' · ' + esc(pilih.t + (pilih.e ? ' · ' + pilih.e : '')) : '') + '<br><span style="font-weight:400">' +
+    Object.entries(per).map(([k, n]) => esc(k) + ': ' + n).join(' · ') + '</span></li>';
+  html += rows.map(({ r, i }) => '<li class="tanda' + (r.batal ? ' batal' : '') + (baru.includes(i) ? ' baru' : '') + '"><span class="no" style="text-decoration:none">' + esc(r.tanda) + '</span><span><span class="r" style="text-decoration:none">' + esc(r.resi) + '</span><br><span class="d"><b>' + esc(tk(r)) + ' · ' + esc(eks(r)) + '</b> · No ' + r.no + ' · ' + esc(r.isi) + '</span></span><span class="c">✓</span></li>').join('');
+  $('list').innerHTML = rows.length ? html : '<li class="kosong" style="display:block">Belum ada pesanan yang discan.</li>';
 }
 tampil();
 
