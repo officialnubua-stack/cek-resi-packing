@@ -1,4 +1,4 @@
-const CACHE = 'cek-resi-v1';
+const CACHE = 'cek-resi-v2';
 const FILES = ['./', 'index.html', 'parse.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'lib/pdf.min.mjs', 'lib/pdf.worker.min.mjs', 'lib/html5-qrcode.min.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });

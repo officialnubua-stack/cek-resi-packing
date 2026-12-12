@@ -59,6 +59,11 @@ li.baru{animation:kedip 1.2s}
 dialog{border:0;border-radius:12px;padding:18px;max-width:420px;width:calc(100% - 32px)}
 dialog::backdrop{background:#0008}
 .kosong{color:var(--mut);text-align:center;padding:24px 8px}
+.rekam{margin-top:10px;background:var(--badbg);color:var(--bad);border-radius:10px;padding:10px;font-weight:700;display:flex;align-items:center;gap:8px}
+.rekam::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--bad);animation:nyala 1s infinite}
+@keyframes nyala{50%{opacity:.2}}
+#videoJadi{margin-top:10px;background:var(--okbg);border-radius:10px;padding:10px}
+#videoJadi video{width:100%;max-height:260px;border-radius:8px;background:#000;margin-top:8px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -85,12 +90,15 @@ dialog::backdrop{background:#0008}
     <div><b id="nBatal">0</b><span>batal</span></div>
   </div>
   <div class="baris" style="margin-top:10px">
-    <button id="btnKamera" class="utama lebar">Buka kamera</button>
+    <button id="btnKamera" class="utama" style="flex:1">Buka kamera</button>
+    <button id="btnRekam" class="merah" style="flex:1">● Rekam video</button>
   </div>
+  <div id="statusRekam" class="rekam" hidden></div>
   <div id="kamera"></div>
+  <div id="videoJadi" hidden></div>
   <form id="formManual" class="baris" style="margin-top:10px">
-    <input type="text" id="inpManual" placeholder="Ketik / scanner resi" autocomplete="off" autocapitalize="characters" enterkeyhint="done">
-    <button type="submit">Tandai</button>
+    <input type="text" id="inpManual" placeholder="Barcode rusak? Ketik resi di sini" autocomplete="off" autocapitalize="characters" enterkeyhint="done">
+    <button type="submit">Tandai manual</button>
   </form>
   <div id="pesan" role="status" aria-live="polite"></div>
   <div class="baris" style="margin-top:10px">
@@ -211,27 +219,109 @@ $('btnUndo').addEventListener('click', () => {
 });
 
 // ---------- kamera ----------
-$('btnKamera').addEventListener('click', async () => {
+let kunciLayar = null;
+async function bukaKamera(){
+  if (kamera) return true;
   const box = $('kamera');
-  if (kamera) { try { await kamera.stop() } catch {} kamera = null; box.style.display = 'none'; $('btnKamera').textContent = 'Buka kamera'; return; }
-  if (!window.Html5Qrcode) { alertPesan('Pembaca kamera gagal dimuat.'); return; }
+  if (!window.Html5Qrcode) { alertPesan('Pembaca kamera gagal dimuat.'); return false; }
   box.style.display = 'block';
   const F = Html5QrcodeSupportedFormats;
   kamera = new Html5Qrcode('kamera', { formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.CODABAR, F.EAN_13, F.ITF, F.QR_CODE, F.DATA_MATRIX, F.PDF_417], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
   try {
-    await kamera.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * .9), height: Math.floor(Math.min(h * .6, w * .5)) }) }, kode => tandai(kode), () => {});
+    await kamera.start({ facingMode: 'environment' }, { fps: 12, videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, qrbox: (w, h) => ({ width: Math.floor(w * .9), height: Math.floor(Math.min(h * .6, w * .5)) }) }, kode => tandai(kode), () => {});
     $('btnKamera').textContent = 'Tutup kamera';
+    try { kunciLayar = await navigator.wakeLock?.request('screen') } catch {}
+    return true;
   } catch (err) {
     kamera = null; box.style.display = 'none';
     alertPesan('Kamera tidak bisa dibuka: ' + (err?.message || err) + '. Izinkan akses kamera di browser.');
+    return false;
   }
+}
+async function tutupKamera(){
+  await berhentiRekam();
+  if (kamera) { try { await kamera.stop() } catch {} kamera = null; }
+  $('kamera').style.display = 'none'; $('btnKamera').textContent = 'Buka kamera';
+  try { await kunciLayar?.release() } catch {} kunciLayar = null;
+}
+$('btnKamera').addEventListener('click', () => kamera ? tutupKamera() : bukaKamera());
+
+// ---------- rekam video bukti ----------
+// Gambar kamera digambar ulang ke kanvas dengan tanggal-jam dan hasil scan terakhir, lalu kanvas itu yang direkam.
+let rek = null, labelScan = { teks: '', kelas: '', t: 0 };
+new MutationObserver(() => { const p = $('pesan'); labelScan = { teks: p.innerText.replace(/\n+/g, ' · '), kelas: p.className, t: Date.now() } })
+  .observe($('pesan'), { childList: true, subtree: true, characterData: true, attributes: true });
+const HARI = ['Min','Sen','Sel','Rab','Kam','Jum','Sab'], BLN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+function stempel(d){ const z = n => String(n).padStart(2,'0'); return HARI[d.getDay()] + ' ' + d.getDate() + ' ' + BLN[d.getMonth()] + ' ' + d.getFullYear() + '  ' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) }
+function namaFileVideo(ext){ const d = new Date(), z = n => String(n).padStart(2,'0'); return 'rekam-packing-' + d.getFullYear() + '-' + z(d.getMonth()+1) + '-' + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.' + ext }
+
+$('btnRekam').addEventListener('click', async () => {
+  if (rek) { await berhentiRekam(); return; }
+  if (!window.MediaRecorder) { alertPesan('HP ini tidak bisa merekam video dari browser.'); return; }
+  if (!await bukaKamera()) return;
+  const vid = $('kamera').querySelector('video');
+  if (!vid) { alertPesan('Gambar kamera tidak ditemukan.'); return; }
+  const kv = document.createElement('canvas'), cx = kv.getContext('2d');
+  const ukur = () => { const w = vid.videoWidth || 1280, h = vid.videoHeight || 720, s = Math.min(1, 1280 / Math.max(w, h)); kv.width = Math.round(w * s); kv.height = Math.round(h * s); };
+  ukur();
+  const gambar = () => {
+    if (vid.videoWidth && (Math.abs(kv.width - Math.min(vid.videoWidth, 1280)) > 2 && vid.videoWidth <= 1280)) ukur();
+    const W = kv.width, H = kv.height, f = Math.max(16, Math.round(W / 34));
+    cx.drawImage(vid, 0, 0, W, H);
+    cx.font = '700 ' + f + 'px system-ui,sans-serif'; cx.textBaseline = 'middle';
+    cx.fillStyle = 'rgba(0,0,0,.6)'; cx.fillRect(0, 0, W, f * 1.9);
+    cx.fillStyle = '#fff'; cx.fillText('NUBUA · ' + stempel(new Date()), f * .6, f * .95);
+    if (labelScan.teks && Date.now() - labelScan.t < 5000) {
+      cx.fillStyle = labelScan.kelas === 'ok' ? 'rgba(15,138,75,.85)' : labelScan.kelas === 'warn' ? 'rgba(154,106,0,.85)' : 'rgba(198,40,40,.85)';
+      cx.fillRect(0, H - f * 2.1, W, f * 2.1);
+      cx.fillStyle = '#fff'; cx.fillText(labelScan.teks.slice(0, 90), f * .6, H - f * 1.05);
+    }
+  };
+  const tipe = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t)) || '';
+  const aliran = kv.captureStream(24);
+  let mr;
+  try { mr = new MediaRecorder(aliran, { mimeType: tipe, videoBitsPerSecond: 2000000 }) } catch (err) { alertPesan('Rekaman gagal dimulai: ' + err.message); return; }
+  const potong = [], mulai = Date.now();
+  rek = { mr, potong, tipe: mr.mimeType || tipe, mulai, ukuran: 0,
+    gambarId: setInterval(gambar, 1000 / 24),
+    statusId: setInterval(() => { const dt = Math.floor((Date.now() - mulai) / 1000); $('statusRekam').textContent = 'Merekam ' + Math.floor(dt / 60) + ':' + String(dt % 60).padStart(2, '0') + ' · ' + (rek.ukuran / 1048576).toFixed(0) + ' MB · tekan Stop rekam sebelum menutup aplikasi'; }, 1000) };
+  mr.ondataavailable = e => { if (e.data.size) { potong.push(e.data); rek.ukuran += e.data.size; } };
+  gambar(); mr.start(1000);
+  $('statusRekam').hidden = false; $('statusRekam').textContent = 'Merekam 0:00';
+  $('btnRekam').textContent = '■ Stop rekam'; $('videoJadi').hidden = true;
 });
+
+function berhentiRekam(){
+  if (!rek) return Promise.resolve();
+  const r = rek; rek = null;
+  return new Promise(selesai => {
+    r.mr.onstop = () => {
+      clearInterval(r.gambarId); clearInterval(r.statusId);
+      $('statusRekam').hidden = true; $('btnRekam').textContent = '● Rekam video';
+      const ext = r.tipe.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(r.potong, { type: r.tipe.split(';')[0] || 'video/webm' });
+      const nama = namaFileVideo(ext), url = URL.createObjectURL(blob);
+      const box = $('videoJadi'); box.hidden = false;
+      box.innerHTML = '<b>Video selesai</b> · ' + esc(nama) + ' · ' + (blob.size / 1048576).toFixed(1) + ' MB<video controls playsinline></video><div class="baris" style="margin-top:8px"><a class="btn utama" id="vSimpan">Simpan ke HP</a><button id="vBagi">Bagikan</button></div><p class="d" style="margin:6px 0 0">Tersimpan di folder Download HP. Video hilang dari aplikasi kalau halaman ditutup sebelum disimpan.</p>';
+      box.querySelector('video').src = url;
+      const a = $('vSimpan'); a.href = url; a.download = nama;
+      try { a.click() } catch {}
+      const file = new File([blob], nama, { type: blob.type });
+      const vb = $('vBagi');
+      if (!(navigator.canShare && navigator.canShare({ files: [file] }))) vb.hidden = true;
+      vb.onclick = () => navigator.share({ files: [file], title: nama }).catch(() => {});
+      selesai();
+    };
+    try { r.mr.stop() } catch { selesai() }
+  });
+}
+window.addEventListener('beforeunload', e => { if (rek) { e.preventDefault(); e.returnValue = ''; } });
 function alertPesan(t){ const p = $('pesan'); p.className = 'bad'; p.textContent = t; }
 
 // ---------- selesai ----------
 $('btnSelesai').addEventListener('click', async () => {
   if (!D) return;
-  if (kamera) $('btnKamera').click();
+  await tutupKamera();
   const belum = D.rows.filter(r => !r.tanda && !r.batal);
   const h = $('hasil'); h.hidden = false;
   let html = '<h2>Hasil cek ' + esc(D.tanggal || '') + '</h2>';
