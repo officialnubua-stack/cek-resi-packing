@@ -167,7 +167,7 @@ function simpan(){ try { localStorage.setItem(KUNCI, JSON.stringify(D)) } catch 
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) }
 function jam(){ const d = new Date(); return String(d.getHours()).padStart(2,'0') + '.' + String(d.getMinutes()).padStart(2,'0') }
 
-function tanya(teks){ return new Promise(ok => { $('dlgTeks').textContent = teks; const d = $('dlg'); d.showModal();
+function tanya(teks, ya = 'Ya', tidak = 'Tidak'){ return new Promise(ok => { $('dlgTeks').textContent = teks; $('dlgYa').textContent = ya; $('dlgTidak').textContent = tidak; const d = $('dlg'); d.showModal();
   $('dlgYa').onclick = () => { d.close(); ok(true) }; $('dlgTidak').onclick = () => { d.close(); ok(false) }; }) }
 
 // ---------- bunyi & getar ----------
@@ -211,9 +211,15 @@ $('filePdf').addEventListener('change', async e => {
     { const unik = new Map(); for (const x of r.rows) { const k = bersihkan(x.resi); unik.set(k, unik.has(k) ? { ...unik.get(k), status: x.status, batal: x.batal } : x); }
       r.kembar = r.rows.length - unik.size; r.rows = [...unik.values()]; }
     if (!r.rows.length) { $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">Tidak ada resi yang terbaca. Pastikan ini PDF "Laporan Data Scan Harian" dari Shipping Control.</div>'; return; }
+    for (const x of r.rows) x.tgl = r.tanggal;
     // Laporan Shipping bertambah sepanjang hari. PDF tanggal yang sama digabung: centang lama tetap, resi baru masuk.
-    if (D && D.tanggal && D.tanggal === r.tanggal) { gabung(f.name, r); return; }
-    if (D && D.rows.some(x => x.tanda) && !await tanya('PDF ini untuk ' + (r.tanggal || 'tanggal lain') + ', sedangkan data yang berjalan ' + (D.tanggal || '-') + '. Data lama dan centangnya diganti. Lanjut?')) { tampil(); return; }
+    if (D && D.tanggal && tglSemua().includes(r.tanggal)) { gabung(f.name, r); return; }
+    // Tanggal lain (misalnya kiriman kemarin yang belum terkirim): pilih gabung atau ganti.
+    if (D && D.rows.length) {
+      const g = await tanya('PDF ini untuk ' + (r.tanggal || 'tanggal lain') + ', data yang berjalan ' + tglSemua().join(' + ') + '. Gabungkan? Centang yang sudah ada tetap.', 'Gabungkan', 'Ganti data');
+      if (g) { gabung(f.name, r); return; }
+      if (D.rows.some(x => x.tanda) && !await tanya('Yakin hapus data ' + tglSemua().join(' + ') + ' beserta ' + D.rows.filter(x => x.tanda).length + ' centangnya?', 'Ya, ganti', 'Batal')) { tampil(); return; }
+    }
     D = { file: f.name, tanggal: r.tanggal, total: r.total, kembar: r.kembar || 0, rows: r.rows.map(x => ({ ...x, tanda: null })), luar: [], riwayat: [] };
     simpan(); filter = 'belum'; $('hasil').hidden = true; $('pesan').className = ''; tampil();
   } catch (err) {
@@ -222,6 +228,9 @@ $('filePdf').addEventListener('change', async e => {
 });
 
 const kunci = r => bersihkan(r.resi);
+const tglBaris = r => r.tgl || D.tanggal || '';
+function tglSemua(){ return D ? [...new Set(D.rows.map(tglBaris).filter(Boolean))] : []; }
+const tglPendek = t => { const m = String(t || '').match(/(\d{1,2})\s+(\w{3})/); return m ? m[1] + ' ' + m[2] : ''; };
 function gabung(nama, r){
   const lama = new Map(D.rows.map(x => [kunci(x), x]));
   const t = jam(), rows = [], hasil = { baru: 0, cocokLuar: [], jadiBatal: [] };
@@ -237,15 +246,21 @@ function gabung(nama, r){
       else { hasil.baru++; rows.push({ ...x, tanda: null }); }
     }
   }
-  for (const o of lama.values()) rows.push({ ...o, hilang: true });   // tidak ada lagi di PDF baru: tetap disimpan
-  D.rows = rows; D.file = nama; D.total = r.total; D.kembar = r.kembar || 0; D.riwayat = [];
+  // Resi lama yang tidak ada di PDF baru tetap disimpan. Ditandai "hilang" hanya kalau tanggalnya sama dengan PDF ini.
+  let hilang = 0;
+  const lain = [...lama.values()].map(o => { if (tglBaris(o) === r.tanggal) { hilang++; return { ...o, hilang: true }; } return o; });
+  for (const o of lain) if (!o.tgl) o.tgl = D.tanggal;
+  const beda = lain.some(o => tglBaris(o) !== r.tanggal);
+  D.rows = beda ? [...lain.filter(o => !o.hilang), ...rows, ...lain.filter(o => o.hilang)] : [...rows, ...lain];
+  D.file = nama; D.total = beda ? null : r.total; D.kembar = beda ? 0 : (r.kembar || 0); D.riwayat = [];
   simpan(); $('hasil').hidden = true; tampil();
   const p = $('pesan');
   p.className = hasil.jadiBatal.length ? 'bad' : 'ok';
   p.innerHTML = 'Laporan diperbarui: ' + hasil.baru + ' resi baru masuk, centang lama tetap.' +
     (hasil.cocokLuar.length ? '<small>' + hasil.cocokLuar.length + ' paket yang tadi "tidak ada di daftar" sekarang cocok dan sudah dicentang.</small>' : '') +
     (hasil.jadiBatal.length ? '<small><b>' + hasil.jadiBatal.length + ' paket sudah dipacking tapi sekarang BATAL, keluarkan:</b> ' + hasil.jadiBatal.map(x => esc(x.toko + ' ' + x.no + ' ' + x.resi)).join(', ') + '</small>' : '') +
-    (lama.size ? '<small>' + lama.size + ' resi lama tidak ada lagi di PDF baru (tetap disimpan).</small>' : '');
+    (hilang ? '<small>' + hilang + ' resi lama tidak ada lagi di PDF baru (tetap disimpan).</small>' : '') +
+    (beda ? '<small>Data sekarang berisi ' + tglSemua().join(' + ') + '.</small>' : '');
   if (hasil.jadiBatal.length) bunyi('bad');
 }
 
@@ -623,7 +638,7 @@ function tampil(baru = []){
   $('scan').hidden = $('daftar').hidden = !ada;
   if (!ada) { $('subjudul').textContent = 'Unggah laporan scan harian untuk mulai'; $('namaFile').textContent = ''; $('cekJumlah').innerHTML = ''; return; }
   const aktif = D.rows.filter(r => !r.batal), sudah = aktif.filter(r => r.tanda).length;
-  $('subjudul').textContent = (D.tanggal || D.file) + ' · ' + sudah + '/' + aktif.length;
+  $('subjudul').textContent = (tglSemua().length > 1 ? tglSemua().map(tglPendek).join(' + ') : (D.tanggal || D.file)) + ' · ' + sudah + '/' + aktif.length;
   $('namaFile').textContent = D.file;
   $('nHarus').textContent = aktif.length; $('nSudah').textContent = sudah; $('nBelum').textContent = aktif.length - sudah; $('nBatal').textContent = D.rows.length - aktif.length;
   const diPdf = D.rows.filter(r => !r.hilang).length;
@@ -638,7 +653,7 @@ function tampil(baru = []){
   let html = '', toko = null;
   for (const { r, i } of rows) {
     if (r.toko !== toko) { toko = r.toko; html += '<li class="toko" style="display:block">' + esc(toko || 'Toko') + '</li>'; }
-    html += '<li class="' + (r.tanda ? 'tanda ' : '') + (r.batal ? 'batal ' : '') + (baru.includes(i) ? 'baru' : '') + '"><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + (r.tanda ? ' · discan ' + esc(r.tanda) : '') + (r.hilang ? ' · tidak ada di PDF terbaru' : '') + '</span></span><span class="c">' + (r.tanda ? '✓' : r.batal ? '✕' : '☐') + '</span></li>';
+    html += '<li class="' + (r.tanda ? 'tanda ' : '') + (r.batal ? 'batal ' : '') + (baru.includes(i) ? 'baru' : '') + '"><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + (r.tanda ? ' · discan ' + esc(r.tanda) : '') + (r.hilang ? ' · tidak ada di PDF terbaru' : '') + (tglSemua().length > 1 ? ' · <b>' + esc(tglPendek(tglBaris(r))) + '</b>' : '') + '</span></span><span class="c">' + (r.tanda ? '✓' : r.batal ? '✕' : '☐') + '</span></li>';
   }
   $('list').innerHTML = html || '<li class="kosong" style="display:block">' + (filter === 'belum' ? 'Semua resi sudah ditandai.' : 'Belum ada.') + '</li>';
 }
@@ -650,7 +665,7 @@ function tampilRiwayat(baru){
   for (const { r } of rows) { const k = tk(r) + ' · ' + eks(r); per[k] = (per[k] || 0) + 1; }
   let html = '<li class="toko" style="display:block">' + rows.length + ' pesanan sudah discan' + (pilih.t ? ' · ' + esc(pilih.t + (pilih.e ? ' · ' + pilih.e : '')) : '') + '<br><span style="font-weight:400">' +
     Object.entries(per).map(([k, n]) => esc(k) + ': ' + n).join(' · ') + '</span></li>';
-  html += rows.map(({ r, i }) => '<li class="tanda' + (r.batal ? ' batal' : '') + (baru.includes(i) ? ' baru' : '') + '"><span class="no" style="text-decoration:none">' + esc(r.tanda) + '</span><span><span class="r" style="text-decoration:none">' + esc(r.resi) + '</span><br><span class="d"><b>' + esc(tk(r)) + ' · ' + esc(eks(r)) + '</b> · No ' + r.no + ' · ' + esc(r.isi) + '</span></span><span class="c">✓</span></li>').join('');
+  html += rows.map(({ r, i }) => '<li class="tanda' + (r.batal ? ' batal' : '') + (baru.includes(i) ? ' baru' : '') + '"><span class="no" style="text-decoration:none">' + esc(r.tanda) + '</span><span><span class="r" style="text-decoration:none">' + esc(r.resi) + '</span><br><span class="d"><b>' + esc(tk(r)) + ' · ' + esc(eks(r)) + '</b> · No ' + r.no + ' · ' + esc(r.isi) + (tglSemua().length > 1 ? ' · ' + esc(tglPendek(tglBaris(r))) : '') + '</span></span><span class="c">✓</span></li>').join('');
   $('list').innerHTML = rows.length ? html : '<li class="kosong" style="display:block">Belum ada pesanan yang discan.</li>';
 }
 tampil();
