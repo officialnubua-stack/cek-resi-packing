@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cek Resi Packing</title>
+<meta name="theme-color" content="#101418">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#101418;--mut:#5b6470;--line:#dde1e6;--ok:#0f8a4b;--okbg:#e3f6ec;--warn:#9a6a00;--warnbg:#fff4cf;--bad:#c62828;--badbg:#fde7e7;--acc:#ffd84a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:#101418;color:#fff;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;z-index:5}
+header h1{margin:0;font-size:20px}
+header small{color:#c9ced6}
+main{max-width:760px;margin:0 auto;padding:12px}
+section{background:var(--card);border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 2px #0001}
+h2{margin:0 0 8px;font-size:17px}
+button,.btn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:12px 16px;min-height:48px;cursor:pointer;background:#e7eaee;color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+.utama{background:#101418;color:#fff}
+.kuning{background:var(--acc);color:#101418}
+.merah{background:var(--bad);color:#fff}
+.baris{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lebar{flex:1 1 100%}
+input[type=text]{font:inherit;font-size:18px;padding:12px;border:2px solid var(--line);border-radius:10px;flex:1 1 200px;text-transform:uppercase}
+.angka{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:center}
+.angka div{background:var(--bg);border-radius:10px;padding:8px 4px}
+.angka b{display:block;font-size:26px;line-height:1.1}
+.angka span{font-size:13px;color:var(--mut)}
+.angka .belum b{color:var(--bad)}.angka .sudah b{color:var(--ok)}
+#pesan{border-radius:10px;padding:14px;font-size:18px;font-weight:700;display:none;margin-top:10px}
+#pesan.ok{display:block;background:var(--okbg);color:var(--ok)}
+#pesan.warn{display:block;background:var(--warnbg);color:var(--warn)}
+#pesan.bad{display:block;background:var(--badbg);color:var(--bad)}
+#pesan small{display:block;font-weight:400;font-size:15px;color:var(--ink)}
+#kamera{width:100%;max-width:520px;margin:10px auto 0;border-radius:10px;overflow:hidden;display:none}
+.peringatan{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px;margin-top:10px;font-weight:600}
+ul{list-style:none;margin:0;padding:0}
+li{display:grid;grid-template-columns:2.6em minmax(0,1fr) 2em;gap:8px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line)}
+li .no{font-weight:700;color:var(--mut);text-align:right}
+li .r{font-weight:700;font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+li .d{font-size:13px;color:var(--mut)}
+li .c{font-size:22px;text-align:center}
+li.tanda{background:var(--okbg)}
+li.tanda .no,li.tanda .r{text-decoration:line-through;color:var(--ok)}
+li.batal{opacity:.55}
+li.batal .d::after{content:" · BATAL, jangan dikirim";color:var(--bad);font-weight:700}
+li.baru{animation:kedip 1.2s}
+@keyframes kedip{from{background:#b8f0cf}}
+@media (prefers-reduced-motion:reduce){li.baru{animation:none}}
+.tab{display:flex;gap:6px;margin-bottom:8px}
+.tab button{flex:1;min-height:44px;padding:8px}
+.tab button[aria-pressed=true]{background:#101418;color:#fff}
+#hasil .besar{font-size:22px;font-weight:800;margin:4px 0 10px}
+.toko{font-size:13px;font-weight:700;color:var(--mut);padding:10px 4px 2px;border-bottom:1px solid var(--line)}
+dialog{border:0;border-radius:12px;padding:18px;max-width:420px;width:calc(100% - 32px)}
+dialog::backdrop{background:#0008}
+.kosong{color:var(--mut);text-align:center;padding:24px 8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div><h1>Cek Resi Packing</h1><small id="subjudul">Unggah laporan scan harian untuk mulai</small></div></header>
+<main>
+
+<section id="unggah">
+  <h2>1. Unggah PDF Laporan Data Scan Harian</h2>
+  <div class="baris">
+    <label class="btn kuning" for="filePdf" style="display:inline-flex;align-items:center">Pilih PDF</label>
+    <input type="file" id="filePdf" accept="application/pdf,.pdf" hidden>
+    <span id="namaFile" class="d"></span>
+  </div>
+  <div id="cekJumlah"></div>
+</section>
+
+<section id="scan" hidden>
+  <h2>2. Scan resi tiap paket</h2>
+  <div class="angka">
+    <div><b id="nHarus">0</b><span>harus ada</span></div>
+    <div class="sudah"><b id="nSudah">0</b><span>sudah</span></div>
+    <div class="belum"><b id="nBelum">0</b><span>belum</span></div>
+    <div><b id="nBatal">0</b><span>batal</span></div>
+  </div>
+  <div class="baris" style="margin-top:10px">
+    <button id="btnKamera" class="utama lebar">Buka kamera</button>
+  </div>
+  <div id="kamera"></div>
+  <form id="formManual" class="baris" style="margin-top:10px">
+    <input type="text" id="inpManual" placeholder="Ketik / scanner resi" autocomplete="off" autocapitalize="characters" enterkeyhint="done">
+    <button type="submit">Tandai</button>
+  </form>
+  <div id="pesan" role="status" aria-live="polite"></div>
+  <div class="baris" style="margin-top:10px">
+    <button id="btnUndo">Batalkan tanda terakhir</button>
+    <button id="btnSelesai" class="merah" style="flex:1">Selesai scan</button>
+  </div>
+</section>
+
+<section id="hasil" hidden></section>
+
+<section id="daftar" hidden>
+  <h2>Daftar resi</h2>
+  <div class="tab">
+    <button data-f="belum" aria-pressed="true">Belum</button>
+    <button data-f="sudah" aria-pressed="false">Sudah</button>
+    <button data-f="semua" aria-pressed="false">Semua</button>
+  </div>
+  <ul id="list"></ul>
+</section>
+
+<section>
+  <div class="baris"><button id="btnBaru">Mulai baru (hapus data)</button></div>
+</section>
+</main>
+
+<dialog id="dlg"><p id="dlgTeks"></p><div class="baris" style="justify-content:flex-end"><button id="dlgTidak">Tidak</button><button id="dlgYa" class="merah">Ya</button></div></dialog>
+
+<script src="lib/html5-qrcode.min.js"></script>
+<script type="module">
+import * as pdfjs from './lib/pdf.min.mjs';
+import { bacaLaporan, bersihkan } from './parse.js';
+pdfjs.GlobalWorkerOptions.workerSrc = './lib/pdf.worker.min.mjs';
+
+const KUNCI = 'cekResiPacking.v1';
+const $ = id => document.getElementById(id);
+let D = muat();          // {file, tanggal, total, rows:[{...,tanda:jam|null}], luar:[kode], riwayat:[idx]}
+let filter = 'belum', kamera = null, terakhir = { k: '', t: 0 };
+
+function muat(){ try { return JSON.parse(localStorage.getItem(KUNCI)) } catch { return null } }
+function simpan(){ try { localStorage.setItem(KUNCI, JSON.stringify(D)) } catch {} }
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])) }
+function jam(){ const d = new Date(); return String(d.getHours()).padStart(2,'0') + '.' + String(d.getMinutes()).padStart(2,'0') }
+
+function tanya(teks){ return new Promise(ok => { $('dlgTeks').textContent = teks; const d = $('dlg'); d.showModal();
+  $('dlgYa').onclick = () => { d.close(); ok(true) }; $('dlgTidak').onclick = () => { d.close(); ok(false) }; }) }
+
+// ---------- bunyi & getar ----------
+let ac;
+function bunyi(jenis){
+  try { ac ||= new AudioContext(); const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = jenis === 'ok' ? 1200 : jenis === 'warn' ? 600 : 220; o.type = jenis === 'bad' ? 'square' : 'sine';
+    g.gain.value = .25; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + (jenis === 'ok' ? .12 : .45)); } catch {}
+  try { navigator.vibrate?.(jenis === 'ok' ? 80 : [200, 100, 200]) } catch {}
+}
+
+// ---------- unggah PDF ----------
+$('filePdf').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  if (D && D.rows.some(r => r.tanda) && !await tanya('Data scan yang sedang berjalan akan diganti dengan PDF baru. Lanjut?')) return;
+  $('namaFile').textContent = 'Membaca ' + f.name + ' …';
+  try {
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+    const pages = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const c = await (await doc.getPage(p)).getTextContent();
+      pages.push(c.items.map(i => ({ x: i.transform[4], y: i.transform[5], s: i.str })));
+    }
+    const r = bacaLaporan(pages);
+    if (!r.rows.length) { $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">Tidak ada resi yang terbaca. Pastikan ini PDF "Laporan Data Scan Harian" dari Shipping Control.</div>'; return; }
+    D = { file: f.name, tanggal: r.tanggal, total: r.total, rows: r.rows.map(x => ({ ...x, tanda: null })), luar: [], riwayat: [] };
+    simpan(); filter = 'belum'; $('hasil').hidden = true; tampil();
+  } catch (err) {
+    $('namaFile').textContent = ''; $('cekJumlah').innerHTML = '<div class="peringatan">PDF gagal dibaca: ' + esc(err.message) + '</div>';
+  }
+});
+
+// ---------- tandai ----------
+function tandai(kodeMentah){
+  if (!D) return;
+  const k = bersihkan(kodeMentah);
+  if (k.length < 4) return;
+  const now = Date.now();
+  if (k === terakhir.k && now - terakhir.t < 2500) return;   // kamera membaca label yang sama berulang
+  terakhir = { k, t: now };
+  const idx = D.rows.map((r, i) => (bersihkan(r.resi) === k || bersihkan(r.pesanan) === k) ? i : -1).filter(i => i >= 0);
+  const p = $('pesan');
+  if (!idx.length) {
+    if (!D.luar.includes(k)) D.luar.push(k);
+    p.className = 'bad'; p.innerHTML = 'TIDAK ADA DI DAFTAR<small>' + esc(k) + ' · paket ini tidak ada di laporan scan. Sisihkan dan tanyakan.</small>';
+    bunyi('bad'); simpan(); return;
+  }
+  const r0 = D.rows[idx[0]];
+  if (idx.every(i => D.rows[i].batal)) {
+    p.className = 'bad'; p.innerHTML = 'PESANAN BATAL, JANGAN DIKIRIM<small>' + esc(r0.toko) + ' No ' + r0.no + ' · ' + esc(r0.resi) + ' · ' + esc(r0.isi) + '</small>';
+    bunyi('bad'); return;
+  }
+  const baru = idx.filter(i => !D.rows[i].tanda && !D.rows[i].batal);
+  if (!baru.length) {
+    p.className = 'warn'; p.innerHTML = 'Sudah ditandai tadi (' + esc(r0.tanda) + ')<small>No ' + r0.no + ' · ' + esc(r0.resi) + '</small>';
+    bunyi('warn'); return;
+  }
+  const t = jam();
+  for (const i of baru) D.rows[i].tanda = t;
+  D.riwayat.push(baru);
+  p.className = 'ok'; p.innerHTML = '✓ ' + esc(r0.toko) + ' No ' + r0.no + ' · ' + esc(r0.resi) + '<small>' + esc(r0.isi) + ' · ' + esc(r0.kurir) + '</small>';
+  bunyi('ok'); simpan(); tampil(baru);
+}
+
+$('formManual').addEventListener('submit', e => { e.preventDefault(); terakhir = { k: '', t: 0 }; tandai($('inpManual').value); $('inpManual').value = ''; $('inpManual').focus(); });
+
+$('btnUndo').addEventListener('click', () => {
+  if (!D?.riwayat.length) return;
+  const idx = D.riwayat.pop(); for (const i of idx) D.rows[i].tanda = null;
+  const r = D.rows[idx[0]];
+  $('pesan').className = 'warn'; $('pesan').innerHTML = 'Tanda dibatalkan<small>No ' + r.no + ' · ' + esc(r.resi) + '</small>';
+  simpan(); tampil();
+});
+
+// ---------- kamera ----------
+$('btnKamera').addEventListener('click', async () => {
+  const box = $('kamera');
+  if (kamera) { try { await kamera.stop() } catch {} kamera = null; box.style.display = 'none'; $('btnKamera').textContent = 'Buka kamera'; return; }
+  if (!window.Html5Qrcode) { alertPesan('Pembaca kamera gagal dimuat.'); return; }
+  box.style.display = 'block';
+  const F = Html5QrcodeSupportedFormats;
+  kamera = new Html5Qrcode('kamera', { formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.CODABAR, F.EAN_13, F.ITF, F.QR_CODE, F.DATA_MATRIX, F.PDF_417], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
+  try {
+    await kamera.start({ facingMode: 'environment' }, { fps: 12, qrbox: (w, h) => ({ width: Math.floor(w * .9), height: Math.floor(Math.min(h * .6, w * .5)) }) }, kode => tandai(kode), () => {});
+    $('btnKamera').textContent = 'Tutup kamera';
+  } catch (err) {
+    kamera = null; box.style.display = 'none';
+    alertPesan('Kamera tidak bisa dibuka: ' + (err?.message || err) + '. Izinkan akses kamera di browser.');
+  }
+});
+function alertPesan(t){ const p = $('pesan'); p.className = 'bad'; p.textContent = t; }
+
+// ---------- selesai ----------
+$('btnSelesai').addEventListener('click', async () => {
+  if (!D) return;
+  if (kamera) $('btnKamera').click();
+  const belum = D.rows.filter(r => !r.tanda && !r.batal);
+  const h = $('hasil'); h.hidden = false;
+  let html = '<h2>Hasil cek ' + esc(D.tanggal || '') + '</h2>';
+  if (!belum.length) html += '<div class="besar" style="color:var(--ok)">✓ Semua ' + D.rows.filter(r => !r.batal).length + ' resi sudah ditandai.</div>';
+  else {
+    html += '<div class="besar" style="color:var(--bad)">' + belum.length + ' resi belum ditandai. Cari paketnya:</div><ul>' +
+      belum.map(r => '<li><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.toko) + ' · ' + esc(r.isi) + ' · ' + esc(r.kurir) + ' · pesanan ' + esc(r.pesanan) + ' · hal ' + r.hal + '</span></span><span class="c">☐</span></li>').join('') + '</ul>' +
+      '<div class="baris" style="margin-top:10px"><button id="btnSalin">Salin daftar</button><button id="btnLanjut" class="utama">Lanjut scan</button></div>';
+  }
+  if (D.luar.length) html += '<p class="peringatan">' + D.luar.length + ' paket discan tapi tidak ada di laporan: ' + D.luar.map(esc).join(', ') + '</p>';
+  h.innerHTML = html;
+  h.scrollIntoView({ behavior: 'smooth' });
+  $('btnSalin')?.addEventListener('click', async () => {
+    const teks = 'Resi belum ditandai ' + (D.tanggal || '') + ' (' + belum.length + '):\n' + belum.map(r => r.toko + ' ' + r.no + '. ' + r.resi + ' | ' + r.isi + ' | ' + r.kurir).join('\n');
+    try { await navigator.clipboard.writeText(teks); $('btnSalin').textContent = 'Tersalin ✓' } catch { $('btnSalin').textContent = 'Gagal menyalin' }
+  });
+  $('btnLanjut')?.addEventListener('click', () => { h.hidden = true; $('scan').scrollIntoView({ behavior: 'smooth' }) });
+});
+
+$('btnBaru').addEventListener('click', async () => {
+  if (!D || !await tanya('Hapus semua data dan tanda scan di HP ini?')) return;
+  D = null; try { localStorage.removeItem(KUNCI) } catch {}
+  $('hasil').hidden = true; $('pesan').className = ''; tampil();
+});
+
+document.querySelectorAll('.tab button').forEach(b => b.addEventListener('click', () => {
+  filter = b.dataset.f; document.querySelectorAll('.tab button').forEach(x => x.setAttribute('aria-pressed', x === b)); tampil();
+}));
+
+// ---------- tampilan ----------
+function tampil(baru = []){
+  const ada = !!D;
+  $('scan').hidden = $('daftar').hidden = !ada;
+  if (!ada) { $('subjudul').textContent = 'Unggah laporan scan harian untuk mulai'; $('namaFile').textContent = ''; $('cekJumlah').innerHTML = ''; return; }
+  const aktif = D.rows.filter(r => !r.batal), sudah = aktif.filter(r => r.tanda).length;
+  $('subjudul').textContent = (D.tanggal || D.file) + ' · ' + sudah + '/' + aktif.length;
+  $('namaFile').textContent = D.file;
+  $('nHarus').textContent = aktif.length; $('nSudah').textContent = sudah; $('nBelum').textContent = aktif.length - sudah; $('nBatal').textContent = D.rows.length - aktif.length;
+  $('cekJumlah').innerHTML = (D.total != null && D.total !== D.rows.length)
+    ? '<div class="peringatan">Laporan menyebut ' + D.total + ' paket, yang terbaca ' + D.rows.length + '. Cocokkan manual sebelum mulai.</div>'
+    : '<p class="d" style="margin:8px 0 0">Terbaca ' + D.rows.length + ' resi' + (D.total != null ? ', cocok dengan jumlah di laporan.' : '.') + '</p>';
+  const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => filter === 'semua' || (filter === 'sudah' ? r.tanda : !r.tanda && !r.batal));
+  let html = '', toko = null;
+  for (const { r, i } of rows) {
+    if (r.toko !== toko) { toko = r.toko; html += '<li class="toko" style="display:block">' + esc(toko || 'Toko') + '</li>'; }
+    html += '<li class="' + (r.tanda ? 'tanda ' : '') + (r.batal ? 'batal ' : '') + (baru.includes(i) ? 'baru' : '') + '"><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + (r.tanda ? ' · discan ' + esc(r.tanda) : '') + '</span></span><span class="c">' + (r.tanda ? '✓' : r.batal ? '✕' : '☐') + '</span></li>';
+  }
+  $('list').innerHTML = html || '<li class="kosong" style="display:block">' + (filter === 'belum' ? 'Semua resi sudah ditandai.' : 'Belum ada.') + '</li>';
+}
+tampil();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
