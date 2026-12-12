@@ -101,6 +101,11 @@ dialog::backdrop{background:#0008}
     <button id="btnKamera" class="utama" style="flex:1">Buka kamera</button>
     <button id="btnRekam" class="merah" style="flex:1">● Rekam video</button>
   </div>
+  <div id="lensa" class="baris" style="margin-top:8px" hidden>
+    <button id="btnSenter" style="flex:1">Senter</button>
+    <button id="btnZoom" style="flex:1">Zoom 1x</button>
+  </div>
+  <p id="infoMesin" class="d" style="margin:6px 0 0;font-size:13px;color:var(--mut)"></p>
   <div id="statusRekam" class="rekam" hidden></div>
   <div id="bingkai"><div id="kamera"></div><div id="kilat" class="kilat" aria-hidden="true"></div></div>
   <div id="videoJadi" hidden></div>
@@ -134,7 +139,7 @@ dialog::backdrop{background:#0008}
 
 <dialog id="dlg"><p id="dlgTeks"></p><div class="baris" style="justify-content:flex-end"><button id="dlgTidak">Tidak</button><button id="dlgYa" class="merah">Ya</button></div></dialog>
 
-<script src="lib/html5-qrcode.min.js"></script>
+<script src="lib/zxing.min.js"></script>
 <script type="module">
 import * as pdfjs from './lib/pdf.min.mjs';
 import { bacaLaporan, bersihkan } from './parse.js';
@@ -205,7 +210,7 @@ function tandai(kodeMentah){
   const k = bersihkan(kodeMentah);
   if (k.length < 4) return;
   const now = Date.now();
-  if (k === terakhir.k && now - terakhir.t < 2500) return;   // kamera membaca label yang sama berulang
+  if (k === terakhir.k && now - terakhir.t < 2500) { terakhir.t = now; return; }   // label yang sama masih di depan kamera
   terakhir = { k, t: now };
   const idx = D.rows.map((r, i) => (bersihkan(r.resi) === k || bersihkan(r.pesanan) === k) ? i : -1).filter(i => i >= 0);
   const p = $('pesan');
@@ -242,32 +247,111 @@ $('btnUndo').addEventListener('click', () => {
 });
 
 // ---------- kamera ----------
+// Dua mesin baca: (1) pembaca barcode bawaan HP (Android Chrome), cepat dan membaca seluruh gambar
+// setiap frame; (2) cadangan ZXing pada resolusi penuh untuk HP yang tidak punya (iPhone).
 let kunciLayar = null;
+const FORMAT_BAWAAN = ['code_128', 'qr_code', 'code_39', 'code_93', 'itf', 'codabar', 'data_matrix', 'pdf417', 'ean_13'];
+async function mesinBawaan(){
+  if (!('BarcodeDetector' in window)) return null;
+  try { const ada = await BarcodeDetector.getSupportedFormats(); const f = FORMAT_BAWAAN.filter(x => ada.includes(x));
+    return f.includes('code_128') ? new BarcodeDetector({ formats: f }) : null; } catch { return null }
+}
+// Cadangan: ZXing membaca gambar kamera pada resolusi penuh (bukan diperkecil ke ukuran layar).
+function mesinZxing(){
+  if (!window.ZXing) return null;
+  const Z = ZXing, hint = new Map();
+  hint.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.CODE_128, Z.BarcodeFormat.QR_CODE, Z.BarcodeFormat.CODE_39]);
+  hint.set(Z.DecodeHintType.TRY_HARDER, true);
+  const rd = new Z.MultiFormatReader(); rd.setHints(hint);
+  const kv = document.createElement('canvas'), cx = kv.getContext('2d', { willReadFrequently: true });
+  return { detect: async v => {
+    const s = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight)), w = Math.round(v.videoWidth * s), h = Math.round(v.videoHeight * s);
+    if (kv.width !== w || kv.height !== h) { kv.width = w; kv.height = h; }
+    cx.drawImage(v, 0, 0, w, h);
+    const px = cx.getImageData(0, 0, w, h).data, lum = new Uint8ClampedArray(w * h);
+    for (let i = 0, j = 0; j < lum.length; i += 4, j++) lum[j] = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
+    try { return [{ rawValue: rd.decode(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.RGBLuminanceSource(lum, w, h, w, h, 0, 0)))).getText() }] }
+    catch { return [] } finally { rd.reset() }
+  } };
+}
 async function bukaKamera(){
   if (kamera) return true;
   const box = $('kamera');
-  if (!window.Html5Qrcode) { alertPesan('Pembaca kamera gagal dimuat.'); return false; }
   box.style.display = 'block';
-  const F = Html5QrcodeSupportedFormats;
-  kamera = new Html5Qrcode('kamera', { formatsToSupport: [F.CODE_128, F.CODE_39, F.CODE_93, F.CODABAR, F.EAN_13, F.ITF, F.QR_CODE, F.DATA_MATRIX, F.PDF_417], experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
+  const bawaan = await mesinBawaan(), det = bawaan || mesinZxing();
   try {
-    await kamera.start({ facingMode: 'environment' }, { fps: 12, videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, qrbox: (w, h) => ({ width: Math.floor(w * .9), height: Math.floor(Math.min(h * .6, w * .5)) }) }, kode => tandai(kode), () => {});
-    $('btnKamera').textContent = 'Tutup kamera';
-    try { kunciLayar = await navigator.wakeLock?.request('screen') } catch {}
-    return true;
+    if (!det) throw new Error('pembaca barcode gagal dimuat');
+    kamera = await kameraBawaan(box, det);
+    kamera.mesin = bawaan ? 'bawaan' : 'cadangan';
   } catch (err) {
-    kamera = null; box.style.display = 'none';
+    kamera = null; box.style.display = 'none'; box.innerHTML = '';
     alertPesan('Kamera tidak bisa dibuka: ' + (err?.message || err) + '. Izinkan akses kamera di browser.');
     return false;
   }
+  $('btnKamera').textContent = 'Tutup kamera';
+  try { kunciLayar = await navigator.wakeLock?.request('screen') } catch {}
+  aturTombolLensa();
+  return true;
+}
+async function kameraBawaan(box, det){
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } } });
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.srcObject = stream;
+  v.style.cssText = 'width:100%;display:block'; box.innerHTML = ''; box.appendChild(v);
+  await v.play();
+  const track = stream.getVideoTracks()[0];
+  try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }) } catch {}
+  const k = { track, jalan: true, mesin: 'bawaan',
+    stop: async () => { k.jalan = false; stream.getTracks().forEach(t => t.stop()); box.innerHTML = ''; } };
+  // Baca terus-menerus: begitu satu frame selesai dibaca, langsung frame berikutnya.
+  const putar = async () => {
+    if (!k.jalan) return;
+    try { if (v.readyState >= 2 && v.videoWidth) for (const b of await det.detect(v)) tandai(b.rawValue); } catch {}
+    if (!k.jalan) return;
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(putar); else setTimeout(putar, 30);
+  };
+  putar();
+  return k;
 }
 async function tutupKamera(){
   await berhentiRekam();
   if (kamera) { try { await kamera.stop() } catch {} kamera = null; }
   $('kamera').style.display = 'none'; $('btnKamera').textContent = 'Buka kamera';
+  $('lensa').hidden = true;
   try { await kunciLayar?.release() } catch {} kunciLayar = null;
 }
 $('btnKamera').addEventListener('click', () => kamera ? tutupKamera() : bukaKamera());
+
+// ---------- senter & zoom ----------
+let senter = false, zoomKe = 0;
+function aturTombolLensa(){
+  const t = kamera?.track, cap = t?.getCapabilities?.() || {};
+  $('btnSenter').hidden = !cap.torch;
+  const zs = cap.zoom ? [cap.zoom.min || 1, Math.min(2, cap.zoom.max), Math.min(3, cap.zoom.max)].filter((z, i, a) => a.indexOf(z) === i) : [];
+  $('btnZoom').hidden = zs.length < 2; $('btnZoom').dataset.z = JSON.stringify(zs); zoomKe = 0; $('btnZoom').textContent = 'Zoom ' + (zs[0] || 1) + 'x';
+  senter = false; $('btnSenter').textContent = 'Senter';
+  $('lensa').hidden = !cap.torch && zs.length < 2;
+  $('infoMesin').textContent = kamera?.mesin === 'bawaan' ? 'Pembaca cepat (bawaan HP)' : 'Pembaca cadangan, lebih lambat (HP ini tidak punya pembaca bawaan)';
+}
+$('btnSenter').addEventListener('click', async () => {
+  try { senter = !senter; await kamera.track.applyConstraints({ advanced: [{ torch: senter }] }); $('btnSenter').textContent = senter ? 'Senter mati' : 'Senter'; } catch { senter = false }
+});
+$('btnZoom').addEventListener('click', async () => {
+  const zs = JSON.parse($('btnZoom').dataset.z || '[]'); if (!zs.length) return;
+  zoomKe = (zoomKe + 1) % zs.length;
+  try { await kamera.track.applyConstraints({ advanced: [{ zoom: zs[zoomKe] }] }); $('btnZoom').textContent = 'Zoom ' + zs[zoomKe] + 'x'; } catch {}
+});
+
+// ---------- scanner Bluetooth / USB ----------
+// Scanner genggam mengetik resi secepat kilat lalu Enter. Ditangkap di mana pun fokusnya, tanpa perlu menyentuh kolom.
+let ketik = '', ketikT = 0;
+document.addEventListener('keydown', e => {
+  if (e.target === $('inpManual') || !D) return;
+  const now = Date.now();
+  if (now - ketikT > 80) ketik = '';
+  ketikT = now;
+  if (e.key === 'Enter') { if (ketik.length >= 6) { terakhir = { k: '', t: 0 }; tandai(ketik); } ketik = ''; return; }
+  if (e.key.length === 1) ketik += e.key;
+});
 
 // ---------- rekam video bukti ----------
 // Gambar kamera digambar ulang ke kanvas dengan tanggal-jam dan hasil scan terakhir, lalu kanvas itu yang direkam.
