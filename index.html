@@ -34,7 +34,8 @@ input[type=text]{font:inherit;font-size:18px;padding:12px;border:2px solid var(-
 table.eksp{width:100%;border-collapse:collapse;font-size:15px}
 table.eksp th{text-align:left;font-size:13px;color:var(--mut);font-weight:600;padding:4px 6px}
 table.eksp td{padding:9px 6px;border-top:1px solid var(--line)}
-table.eksp tr[data-e]{cursor:pointer}
+table.eksp tr[data-t]{cursor:pointer}
+table.eksp tr.tokoT td{background:var(--bg)}
 table.eksp tr.pilih td{background:var(--warnbg)}
 .merahT{color:var(--bad);font-weight:700}.hijauT{color:var(--ok);font-weight:700}
 #pesan{border-radius:10px;padding:14px;font-size:18px;font-weight:700;display:none;margin-top:10px}
@@ -473,25 +474,25 @@ $('btnSelesai').addEventListener('click', async () => {
   if (!belum.length) html += '<div class="besar" style="color:var(--ok)">✓ Semua ' + D.rows.filter(r => !r.batal).length + ' resi sudah ditandai.</div>';
   else {
     html += '<div class="besar" style="color:var(--bad)">' + belum.length + ' resi belum ditandai. Cari paketnya:</div><ul>';
-    for (const e of daftarEksp()) {
-      const b = belum.filter(r => eks(r) === e); if (!b.length) continue;
-      html += '<li class="toko" style="display:block">' + esc(e) + ' · ' + b.length + ' belum</li>' +
-        b.map(r => '<li><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.toko) + ' · ' + esc(r.isi) + ' · ' + esc(r.kurir) + ' · pesanan ' + esc(r.pesanan) + ' · hal ' + r.hal + '</span></span><span class="c">☐</span></li>').join('');
+    for (const t of daftarToko()) for (const e of daftarEksp(t)) {
+      const b = belum.filter(r => tk(r) === t && eks(r) === e); if (!b.length) continue;
+      html += '<li class="toko" style="display:block">' + esc(t) + ' · ' + esc(e) + ' · ' + b.length + ' belum</li>' +
+        b.map(r => '<li><span class="no">' + r.no + '</span><span><span class="r">' + esc(r.resi) + '</span><br><span class="d">' + esc(r.isi) + ' · ' + esc(r.kurir) + ' · pesanan ' + esc(r.pesanan) + ' · hal ' + r.hal + '</span></span><span class="c">☐</span></li>').join('');
     }
     html += '</ul><div class="baris" style="margin-top:10px"><button id="btnSalin">Salin daftar</button><button id="btnLanjut" class="utama">Lanjut scan</button></div>';
   }
   if (D.luar.length) html += '<p class="peringatan">' + D.luar.length + ' paket discan tapi tidak ada di laporan: ' + D.luar.map(esc).join(', ') + '</p>';
-  html += '<h2 style="margin-top:16px">Simpan laporan (JPG)</h2><div class="baris"><button class="kuning jpg" data-e="" style="flex:1 1 100%">Laporan semua ekspedisi</button>' +
-    daftarEksp().map(e => '<button class="jpg" data-e="' + esc(e) + '" style="flex:1">' + esc(e) + '</button>').join('') + '</div>' +
-    '<p class="d" style="margin:6px 0 0;font-size:13px;color:var(--mut)">Tombol per ekspedisi berisi semua resi ekspedisi itu dengan statusnya, untuk bukti serah ke kurir.</p><div id="jpgJadi"></div>';
+  html += '<h2 style="margin-top:16px">Simpan laporan (JPG)</h2><div class="baris">' + tombolJpg() + '</div>' +
+    '<p class="d" style="margin:6px 0 0;font-size:13px;color:var(--mut)">Tombol toko atau ekspedisi berisi semua resinya dengan status, untuk bukti serah ke kurir.</p><div id="jpgJadi"></div>';
   h.innerHTML = html;
   h.scrollIntoView({ behavior: 'smooth' });
-  h.querySelectorAll('button.jpg').forEach(b => b.addEventListener('click', () => simpanJpg(b.dataset.e)));
+  h.querySelectorAll('button.jpg').forEach(b => b.addEventListener('click', () => simpanJpg({ t: b.dataset.t, e: b.dataset.e })));
   $('btnSalin')?.addEventListener('click', async () => {
-    const teks = 'Resi belum ditandai ' + (D.tanggal || '') + ' (' + belum.length + '):\n' + daftarEksp().map(e => {
-      const b = belum.filter(r => eks(r) === e);
-      return b.length ? '\n' + e + ' (' + b.length + '):\n' + b.map(r => r.toko + ' ' + r.no + '. ' + r.resi + ' | ' + r.isi).join('\n') : '';
-    }).join('');
+    let teks = 'Resi belum ditandai ' + (D.tanggal || '') + ' (' + belum.length + '):\n';
+    for (const t of daftarToko()) for (const e of daftarEksp(t)) {
+      const b = belum.filter(r => tk(r) === t && eks(r) === e);
+      if (b.length) teks += '\n' + t + ' · ' + e + ' (' + b.length + '):\n' + b.map(r => r.no + '. ' + r.resi + ' | ' + r.isi).join('\n') + '\n';
+    }
     try { await navigator.clipboard.writeText(teks); $('btnSalin').textContent = 'Tersalin ✓' } catch { $('btnSalin').textContent = 'Gagal menyalin' }
   });
   $('btnLanjut')?.addEventListener('click', () => { h.hidden = true; $('scan').scrollIntoView({ behavior: 'smooth' }) });
@@ -507,50 +508,88 @@ document.querySelectorAll('.tab button').forEach(b => b.addEventListener('click'
   filter = b.dataset.f; document.querySelectorAll('.tab button').forEach(x => x.setAttribute('aria-pressed', x === b)); tampil();
 }));
 
+// ---------- per toko & ekspedisi ----------
+const URUT_EKSP = ['SPX', 'J&T', 'JNE', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'GoSend/Grab', 'Pos', 'Lion', 'Lainnya'];
+const eks = r => r.eksp || (r.eksp = ekspedisi(r.kurir, r.resi));
+const tk = r => r.toko || 'Toko';
+function daftarToko(){ return [...new Set(D.rows.map(tk))]; }
+function daftarEksp(t){ const ada = new Set(D.rows.filter(r => !t || tk(r) === t).map(eks)); return URUT_EKSP.filter(e => ada.has(e)); }
+const cocok = (r, s) => (!s.t || tk(r) === s.t) && (!s.e || eks(r) === s.e);
+function hitung(s){ const semua = D.rows.filter(r => cocok(r, s)), a = semua.filter(r => !r.batal), sd = a.filter(r => r.tanda).length;
+  return { harus: a.length, sudah: sd, belum: a.length - sd, batal: semua.length - a.length }; }
+let pilih = { t: '', e: '' };
+const samaPilih = s => pilih.t === s.t && pilih.e === s.e;
+
+function tabelEksp(akhir){
+  let baris = '';
+  for (const t of daftarToko()) {
+    const h = hitung({ t, e: '' });
+    baris += '<tr class="tokoT' + (!akhir && samaPilih({ t, e: '' }) ? ' pilih' : '') + '"' + (akhir ? '' : ' data-t="' + esc(t) + '" data-e=""') + '><td><b>' + esc(t) + '</b></td><td><b>' + h.sudah + ' / ' + h.harus + '</b></td><td class="' + (h.belum ? 'merahT' : 'hijauT') + '">' + (h.belum ? h.belum + ' belum' : '✓ lengkap') + '</td></tr>';
+    for (const e of daftarEksp(t)) {
+      const x = hitung({ t, e });
+      baris += '<tr class="' + (!akhir && samaPilih({ t, e }) ? 'pilih' : '') + '"' + (akhir ? '' : ' data-t="' + esc(t) + '" data-e="' + esc(e) + '"') + '><td style="padding-left:22px">' + esc(e) + '</td><td>' + x.sudah + ' / ' + x.harus + '</td><td class="' + (x.belum ? 'merahT' : 'hijauT') + '">' + (x.belum ? x.belum + ' belum' : '✓') + '</td></tr>';
+    }
+  }
+  const info = pilih.t ? 'Daftar di bawah hanya ' + esc(pilih.t + (pilih.e ? ' · ' + pilih.e : '')) + '. Ketuk lagi untuk semua.' : 'Ketuk toko atau ekspedisi untuk menyaring daftar di bawah.';
+  return '<table class="eksp"><thead><tr><th>Toko / ekspedisi</th><th>Sudah / harus</th><th>Sisa</th></tr></thead><tbody>' + baris + '</tbody></table>' +
+    (akhir ? '' : '<p class="d" style="margin:4px 0 0;font-size:13px;color:var(--mut)">' + info + '</p>');
+}
+$('perEksp').addEventListener('click', ev => {
+  const tr = ev.target.closest('tr[data-t]'); if (!tr) return;
+  const s = { t: tr.dataset.t, e: tr.dataset.e };
+  pilih = samaPilih(s) ? { t: '', e: '' } : s; tampil();
+});
+
 // ---------- laporan JPG ----------
-// Digambar langsung di kanvas: ringkasan per ekspedisi + daftar resi. e kosong = semua ekspedisi (daftar yang belum saja).
-function gambarLaporan(e){
+// s = {t, e}. Kosong semua = semua toko (daftar yang belum saja). Ada toko/ekspedisi = semua resinya beserta status.
+function gambarLaporan(s){
   const W = 1080, P = 48, LH = 40, z = n => String(n).padStart(2, '0'), d = new Date();
-  const eksList = e ? [e] : daftarEksp();
-  const ring = eksList.map(x => { const semua = D.rows.filter(r => eks(r) === x), a = semua.filter(r => !r.batal), s = a.filter(r => r.tanda).length;
-    return { x, harus: a.length, sudah: s, belum: a.length - s, batal: semua.length - a.length }; });
-  const tot = ring.reduce((t, r) => ({ harus: t.harus + r.harus, sudah: t.sudah + r.sudah, belum: t.belum + r.belum, batal: t.batal + r.batal }), { harus: 0, sudah: 0, belum: 0, batal: 0 });
-  const daftar = e ? D.rows.filter(r => eks(r) === e) : D.rows.filter(r => !r.tanda && !r.batal);
-  const H = P + 190 + LH * (ring.length + (e ? 1 : 2)) + 90 + LH * Math.max(1, daftar.length) + 110;
+  const judulSel = [s.t, s.e].filter(Boolean).join(' · ');
+  const ring = [];
+  for (const t of (s.t ? [s.t] : daftarToko())) {
+    if (!s.e) ring.push({ x: t, tebal: true, ...hitung({ t, e: '' }) });
+    for (const e of (s.e ? [s.e] : daftarEksp(t))) ring.push({ x: s.e ? t + ' · ' + e : '   ' + e, ...hitung({ t, e }) });
+  }
+  if (!s.t && !s.e) ring.push({ x: 'TOTAL SEMUA TOKO', tebal: true, total: true, ...hitung({ t: '', e: '' }) });
+  const terpilih = !!(s.t || s.e);
+  const daftar = terpilih ? D.rows.filter(r => cocok(r, s)) : D.rows.filter(r => !r.tanda && !r.batal);
+  const H = P + 190 + LH * ring.length + 100 + LH * Math.max(1, daftar.length) + 110;
   const kv = document.createElement('canvas'); kv.width = W; kv.height = H; const c = kv.getContext('2d');
   const teks = (t, x, y, f, warna = '#101418', rata = 'left') => { c.font = f; c.fillStyle = warna; c.textAlign = rata; c.fillText(t, x, y); };
   const potong = (t, maks, f) => { c.font = f; if (c.measureText(t).width <= maks) return t; while (t.length && c.measureText(t + '…').width > maks) t = t.slice(0, -1); return t + '…'; };
   c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
   c.fillStyle = '#101418'; c.fillRect(0, 0, W, 150);
-  teks('NUBUA · Laporan Cek Packing' + (e ? ' · ' + e : ''), P, 64, '800 40px system-ui,sans-serif', '#fff');
+  teks(potong('NUBUA · Laporan Cek Packing' + (judulSel ? ' · ' + judulSel : ''), W - 2 * P, '800 40px system-ui,sans-serif'), P, 64, '800 40px system-ui,sans-serif', '#fff');
   teks((D.tanggal || '') + '  ·  dibuat ' + d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()), P, 112, '400 26px system-ui,sans-serif', '#c9ced6');
   let y = 150 + P + 10;
-  const kol = [P, 470, 640, 810, W - P];
-  teks('Ekspedisi', kol[0], y, '600 24px system-ui,sans-serif', '#5b6470'); teks('Harus', kol[1], y, '600 24px system-ui,sans-serif', '#5b6470', 'right');
-  teks('Sudah', kol[2], y, '600 24px system-ui,sans-serif', '#5b6470', 'right'); teks('Belum', kol[3], y, '600 24px system-ui,sans-serif', '#5b6470', 'right'); teks('Batal', kol[4], y, '600 24px system-ui,sans-serif', '#5b6470', 'right');
-  const barisRing = (r, tebal) => { y += LH; c.fillStyle = '#dde1e6'; c.fillRect(P, y - 30, W - 2 * P, 1); const f = (tebal ? '800' : '600') + ' 28px system-ui,sans-serif';
+  const kol = [P, 520, 680, 840, W - P], kecil = '600 24px system-ui,sans-serif', abu = '#5b6470';
+  teks('Toko / ekspedisi', kol[0], y, kecil, abu); teks('Harus', kol[1], y, kecil, abu, 'right'); teks('Sudah', kol[2], y, kecil, abu, 'right'); teks('Belum', kol[3], y, kecil, abu, 'right'); teks('Batal', kol[4], y, kecil, abu, 'right');
+  for (const r of ring) {
+    y += LH;
+    if (r.tebal) { c.fillStyle = r.total ? '#ffd84a' : '#f4f5f7'; c.fillRect(P - 12, y - 30, W - 2 * P + 24, LH); } else { c.fillStyle = '#dde1e6'; c.fillRect(P, y - 30, W - 2 * P, 1); }
+    const f = (r.tebal ? '800' : '500') + ' 28px system-ui,sans-serif';
     teks(r.x, kol[0], y, f); teks(String(r.harus), kol[1], y, f, '#101418', 'right'); teks(String(r.sudah), kol[2], y, f, '#0f8a4b', 'right');
-    teks(r.belum ? String(r.belum) : '✓', kol[3], y, f, r.belum ? '#c62828' : '#0f8a4b', 'right'); teks(String(r.batal), kol[4], y, f, '#5b6470', 'right'); };
-  ring.forEach(r => barisRing(r, false));
-  if (!e) barisRing({ x: 'TOTAL', ...tot }, true);
-  y += 70;
-  const judul = e ? 'Daftar resi ' + e + ' (' + daftar.length + ')' : (daftar.length ? 'Resi belum discan (' + daftar.length + ')' : 'Semua resi sudah discan');
-  c.fillStyle = e ? '#f4f5f7' : (daftar.length ? '#fde7e7' : '#e3f6ec'); c.fillRect(P - 12, y - 38, W - 2 * P + 24, 54);
-  teks(judul, P, y, '800 30px system-ui,sans-serif', e ? '#101418' : (daftar.length ? '#c62828' : '#0f8a4b'));
+    teks(r.belum ? String(r.belum) : '✓', kol[3], y, f, r.belum ? '#c62828' : '#0f8a4b', 'right'); teks(String(r.batal), kol[4], y, f, abu, 'right');
+  }
+  y += 80;
+  const judul = terpilih ? 'Daftar resi ' + judulSel + ' (' + daftar.length + ')' : (daftar.length ? 'Resi belum discan (' + daftar.length + ')' : 'Semua resi sudah discan');
+  c.fillStyle = terpilih ? '#f4f5f7' : (daftar.length ? '#fde7e7' : '#e3f6ec'); c.fillRect(P - 12, y - 38, W - 2 * P + 24, 54);
+  teks(judul, P, y, '800 30px system-ui,sans-serif', terpilih ? '#101418' : (daftar.length ? '#c62828' : '#0f8a4b'));
   y += 14;
   for (const r of daftar) {
     y += LH; const st = r.batal ? 'BATAL' : r.tanda ? '✓ ' + r.tanda : 'BELUM';
-    teks(r.toko + ' ' + r.no, P, y, '600 24px system-ui,sans-serif', '#5b6470');
+    teks(potong(tk(r) + ' ' + r.no, 180, kecil), P, y, kecil, abu);
     teks(r.resi, P + 190, y, '700 26px ui-monospace,Consolas,monospace');
-    teks(potong(e ? r.isi : eks(r) + ' · ' + r.isi, W - P - 160 - (P + 520), '400 22px system-ui,sans-serif'), P + 520, y, '400 22px system-ui,sans-serif', '#5b6470');
-    teks(st, W - P, y, '800 24px system-ui,sans-serif', r.batal ? '#5b6470' : r.tanda ? '#0f8a4b' : '#c62828', 'right');
+    teks(potong(eks(r) + ' · ' + r.isi, W - P - 160 - (P + 520), '400 22px system-ui,sans-serif'), P + 520, y, '400 22px system-ui,sans-serif', abu);
+    teks(st, W - P, y, '800 24px system-ui,sans-serif', r.batal ? abu : r.tanda ? '#0f8a4b' : '#c62828', 'right');
   }
-  teks('Dibuat dari ' + (D.file || 'laporan') + ' dengan aplikasi Cek Resi Packing', P, H - 40, '400 20px system-ui,sans-serif', '#5b6470');
+  teks('Dibuat dari ' + (D.file || 'laporan') + ' dengan aplikasi Cek Resi Packing', P, H - 40, '400 20px system-ui,sans-serif', abu);
   return kv;
 }
-function simpanJpg(e){
-  const kv = gambarLaporan(e), d = new Date(), z = n => String(n).padStart(2, '0');
-  const nama = 'laporan-packing-' + (e ? e.replace(/[^A-Za-z0-9]/g, '') + '-' : '') + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.jpg';
+function simpanJpg(s){
+  const kv = gambarLaporan(s), d = new Date(), z = n => String(n).padStart(2, '0');
+  const bag = [s.t, s.e].filter(Boolean).join('-').replace(/[^A-Za-z0-9-]/g, '');
+  const nama = 'laporan-packing-' + (bag ? bag + '-' : '') + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.jpg';
   kv.toBlob(blob => {
     const url = URL.createObjectURL(blob), box = $('jpgJadi');
     box.innerHTML = '<div style="margin-top:10px;background:var(--okbg);border-radius:10px;padding:10px"><b>' + esc(nama) + '</b><img src="' + url + '" alt="Laporan" style="width:100%;border-radius:8px;margin-top:8px;border:1px solid var(--line)"><div class="baris" style="margin-top:8px"><a class="btn utama" id="jSimpan">Simpan ke HP</a><button id="jBagi">Bagikan</button></div></div>';
@@ -558,26 +597,17 @@ function simpanJpg(e){
     const file = new File([blob], nama, { type: 'image/jpeg' });
     if (!(navigator.canShare && navigator.canShare({ files: [file] }))) $('jBagi').hidden = true;
     $('jBagi').onclick = () => navigator.share({ files: [file], title: nama }).catch(() => {});
+    box.scrollIntoView({ behavior: 'smooth' });
   }, 'image/jpeg', .92);
 }
-
-// ---------- per ekspedisi ----------
-const URUT_EKSP = ['SPX', 'J&T', 'JNE', 'SiCepat', 'AnterAja', 'Ninja', 'ID Express', 'GoSend/Grab', 'Pos', 'Lion', 'Lainnya'];
-const eks = r => r.eksp || (r.eksp = ekspedisi(r.kurir, r.resi));
-function daftarEksp(){ const ada = new Set(D.rows.map(eks)); return URUT_EKSP.filter(e => ada.has(e)); }
-function tabelEksp(akhir){
-  const baris = daftarEksp().map(e => {
-    const a = D.rows.filter(r => eks(r) === e && !r.batal), s = a.filter(r => r.tanda).length, b = a.length - s;
-    return '<tr' + (akhir ? '' : ' data-e="' + esc(e) + '" class="' + (filterEksp === e ? 'pilih' : '') + '"') + '><td><b>' + esc(e) + '</b></td><td>' + s + ' / ' + a.length + '</td><td class="' + (b ? 'merahT' : 'hijauT') + '">' + (b ? b + ' belum' : '✓ lengkap') + '</td></tr>';
-  }).join('');
-  return '<table class="eksp"><thead><tr><th>Ekspedisi</th><th>Sudah / harus</th><th>Sisa</th></tr></thead><tbody>' + baris + '</tbody></table>' +
-    (akhir ? '' : '<p class="d" style="margin:4px 0 0;font-size:13px;color:var(--mut)">' + (filterEksp ? 'Daftar di bawah hanya ' + esc(filterEksp) + '. Ketuk lagi untuk semua.' : 'Ketuk ekspedisi untuk menyaring daftar di bawah.') + '</p>');
+function tombolJpg(){
+  let h = '<button class="kuning jpg" data-t="" data-e="" style="flex:1 1 100%">Laporan semua toko</button>';
+  for (const t of daftarToko()) {
+    h += '<button class="utama jpg" data-t="' + esc(t) + '" data-e="" style="flex:1 1 100%">' + esc(t) + ' (semua ekspedisi)</button>';
+    h += daftarEksp(t).map(e => '<button class="jpg" data-t="' + esc(t) + '" data-e="' + esc(e) + '" style="flex:1">' + esc(e) + '</button>').join('');
+  }
+  return h;
 }
-let filterEksp = '';
-$('perEksp').addEventListener('click', e => {
-  const tr = e.target.closest('tr[data-e]'); if (!tr) return;
-  filterEksp = filterEksp === tr.dataset.e ? '' : tr.dataset.e; tampil();
-});
 
 // ---------- tampilan ----------
 function tampil(baru = []){
@@ -592,7 +622,7 @@ function tampil(baru = []){
     ? '<div class="peringatan">Laporan menyebut ' + D.total + ' paket, yang terbaca ' + D.rows.length + '. Cocokkan manual sebelum mulai.</div>'
     : '<p class="d" style="margin:8px 0 0">Terbaca ' + D.rows.length + ' resi' + (D.total != null ? ', cocok dengan jumlah di laporan.' : '.') + '</p>';
   $('perEksp').innerHTML = tabelEksp(false);
-  const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => (!filterEksp || eks(r) === filterEksp) && (filter === 'semua' || (filter === 'sudah' ? r.tanda : !r.tanda && !r.batal)));
+  const rows = D.rows.map((r, i) => ({ r, i })).filter(({ r }) => cocok(r, pilih) && (filter === 'semua' || (filter === 'sudah' ? r.tanda : !r.tanda && !r.batal)));
   let html = '', toko = null;
   for (const { r, i } of rows) {
     if (r.toko !== toko) { toko = r.toko; html += '<li class="toko" style="display:block">' + esc(toko || 'Toko') + '</li>'; }
